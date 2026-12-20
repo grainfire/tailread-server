@@ -128,7 +128,7 @@ func (images figures) parse(link Item, res *http.Response) (Item, []byte, error)
 		item.Kind = "pdf"
 		return item, data, nil
 	}
-	media, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type"))
+	media, params, _ := mime.ParseMediaType(res.Header.Get("Content-Type"))
 	if media == "" {
 		media, _, _ = mime.ParseMediaType(http.DetectContentType(data))
 	}
@@ -141,9 +141,22 @@ func (images figures) parse(link Item, res *http.Response) (Item, []byte, error)
 		if len(data) > maxHTML {
 			return link, nil, nil
 		}
-		page, err := newParser().Parse(bytes.NewReader(data), res.Request.URL)
-		if err != nil {
-			return link, nil, nil
+		var page readability.Article
+		if strings.EqualFold(params["charset"], "utf-8") && utf8.Valid(data) {
+			doc, err := html.Parse(bytes.NewReader(data))
+			if err != nil {
+				return link, nil, nil
+			}
+			page, err = newParser().ParseDocument(doc, res.Request.URL)
+			if err != nil {
+				return link, nil, nil
+			}
+		} else {
+			var err error
+			page, err = newParser().Parse(bytes.NewReader(data), res.Request.URL)
+			if err != nil {
+				return link, nil, nil
+			}
 		}
 		return images.article(res.Request.Context(), link, res.Request.URL, page)
 	default:
@@ -187,28 +200,125 @@ func (images figures) article(ctx context.Context, link Item, base *url.URL, pag
 	if page.Title != "" {
 		link.Title = page.Title
 	}
-	text := articleText(page.Node)
-	lower := strings.ToLower(text)
-	if len(text) < 80 ||
-		strings.Contains(lower, "subscribe to continue reading") ||
-		strings.Contains(lower, "sign in to continue reading") ||
-		strings.Contains(lower, "verify you are human") {
+	if hasImgElement(page.Node) {
+		if !hasMinText(page.Node, 80) || containsPaywall(page.TextContent) {
+			return link, nil, nil
+		}
+		ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+		defer cancel()
+		images.capture(ctx, page.Node, base)
+		md := articleMarkdown(page.Node, base)
+		if len(md) < 80 || containsPaywall(md) {
+			return link, nil, nil
+		}
+		if len(md) > MaxBody {
+			return Item{}, nil, errTooLarge
+		}
+		link.Kind = "article"
+		return link, []byte(md), nil
+	}
+	if !hasMinText(page.Node, 80) || containsPaywall(page.TextContent) {
 		return link, nil, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
-	defer cancel()
-	images.capture(ctx, page.Node, base)
-	data := []byte(articleMarkdown(page.Node, base))
-	if len(data) > MaxBody {
+	md := articleMarkdown(page.Node, base)
+	if len(md) < 80 || containsPaywall(md) {
+		return link, nil, nil
+	}
+	if len(md) > MaxBody {
 		return Item{}, nil, errTooLarge
 	}
 	link.Kind = "article"
-	return link, data, nil
+	return link, []byte(md), nil
 }
+
+func hasImgElement(root *html.Node) bool {
+	for n := range root.Descendants() {
+		if n.Type == html.ElementNode && n.Data == "img" {
+			return true
+		}
+	}
+	return false
+}
+
+func hasMinText(root *html.Node, minBytes int) bool {
+	total := 0
+	var walk func(*html.Node) bool
+	walk = func(n *html.Node) bool {
+		if n.Type == html.ElementNode {
+			switch n.Data {
+			case "head", "script", "style", "noscript", "template":
+				return false
+			case "img":
+				total += len(strings.TrimSpace(attr(n, "alt")))
+				return total >= minBytes
+			}
+		} else if n.Type == html.TextNode {
+			total += len(strings.TrimSpace(n.Data))
+			if total >= minBytes {
+				return true
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			if walk(c) {
+				return true
+			}
+		}
+		return false
+	}
+	return walk(root)
+}
+
+var paywallPhrases = []string{
+	"subscribe to continue reading",
+	"sign in to continue reading",
+	"verify you are human",
+}
+
+func containsPaywall(s string) bool {
+	for _, phrase := range paywallPhrases {
+		if containsFoldASCII(s, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsFoldASCII(s, lowerNeedle string) bool {
+	m := len(lowerNeedle)
+	if m == 0 || len(s) < m {
+		return false
+	}
+	c0 := lowerNeedle[0]
+	c0u := c0
+	if c0 >= 'a' && c0 <= 'z' {
+		c0u = c0 - ('a' - 'A')
+	}
+	limit := len(s) - m
+	for i := 0; i <= limit; i++ {
+		b := s[i]
+		if b != c0 && b != c0u {
+			continue
+		}
+		match := true
+		for j := 1; j < m; j++ {
+			if asciiLower(s[i+j]) != lowerNeedle[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
+}
+
+var imgAltReplacer = strings.NewReplacer("[", "(", "]", ")", "\n", " ")
 
 func articleText(node *html.Node) string { return articleMarkdown(node, nil) }
 func articleMarkdown(node *html.Node, base *url.URL) string {
 	var text strings.Builder
+	text.Grow(4096)
 	var visit func(*html.Node)
 	visit = func(n *html.Node) {
 		suffix := ""
@@ -219,11 +329,14 @@ func articleMarkdown(node *html.Node, base *url.URL) string {
 					text.WriteByte('[')
 					suffix = "](<" + target + ">)"
 				}
-			case "sup", "sub":
-				text.WriteString("<" + n.Data + ">")
-				suffix = "</" + n.Data + ">"
+			case "sup":
+				text.WriteString("<sup>")
+				suffix = "</sup>"
+			case "sub":
+				text.WriteString("<sub>")
+				suffix = "</sub>"
 			case "em", "i":
-				text.WriteString("*")
+				text.WriteByte('*')
 				suffix = "*"
 			case "strong", "b":
 				text.WriteString("**")
@@ -231,15 +344,25 @@ func articleMarkdown(node *html.Node, base *url.URL) string {
 			case "code":
 				v := rawText(n)
 				fence := codeFence(v, 1)
-				text.WriteString(fence + " " + v + " " + fence)
+				text.WriteString(fence)
+				text.WriteByte(' ')
+				text.WriteString(v)
+				text.WriteByte(' ')
+				text.WriteString(fence)
 				return
 			case "table":
-				text.WriteString("\n\n" + tableText(n, base) + "\n\n")
+				text.WriteString("\n\n")
+				text.WriteString(tableText(n, base))
+				text.WriteString("\n\n")
 				return
 			case "img":
-				alt := strings.NewReplacer("[", "(", "]", ")", "\n", " ").Replace(attr(n, "alt"))
+				alt := imgAltReplacer.Replace(attr(n, "alt"))
 				if hash := attr(n, "cached"); len(hash) == 64 {
-					text.WriteString("\n\n![" + alt + "](/figures/" + hash + ")\n\n")
+					text.WriteString("\n\n![")
+					text.WriteString(alt)
+					text.WriteString("](/figures/")
+					text.WriteString(hash)
+					text.WriteString(")\n\n")
 				} else {
 					text.WriteString(alt)
 				}
@@ -249,24 +372,34 @@ func articleMarkdown(node *html.Node, base *url.URL) string {
 			case "head", "script", "style", "noscript", "template":
 				return
 			case "h1", "h2", "h3", "h4", "h5", "h6":
-				text.WriteString("\n\n" + strings.Repeat("#", int(n.Data[1]-'0')) + " ")
+				text.WriteString("\n\n")
+				text.WriteString("######"[:int(n.Data[1]-'0')])
+				text.WriteByte(' ')
 			case "pre":
 				v := rawText(n)
 				fence := codeFence(v, 3)
-				text.WriteString("\n\n" + fence + "\n" + v + "\n" + fence + "\n\n")
+				text.WriteString("\n\n")
+				text.WriteString(fence)
+				text.WriteByte('\n')
+				text.WriteString(v)
+				text.WriteByte('\n')
+				text.WriteString(fence)
+				text.WriteString("\n\n")
 				return
 			case "li":
 				text.WriteString("- ")
 			}
 		}
 		if n.Type == html.TextNode {
-			text.WriteString(escapeProse.Replace(n.Data))
+			writeEscapedProse(&text, n.Data)
 			return
 		}
 		for child := n.FirstChild; child != nil; child = child.NextSibling {
 			visit(child)
 		}
-		text.WriteString(suffix)
+		if suffix != "" {
+			text.WriteString(suffix)
+		}
 		switch n.Data {
 		case "figcaption", "figure", "p", "div", "br", "li", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "blockquote":
 			text.WriteString("\n\n")
@@ -276,4 +409,33 @@ func articleMarkdown(node *html.Node, base *url.URL) string {
 	return strings.TrimSpace(text.String())
 }
 
-var escapeProse = strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`, `*`, `\*`, `_`, `\_`, "`", "\\`", "<", "&lt;", ">", "&gt;")
+func writeEscapedProse(dst *strings.Builder, s string) {
+	last := 0
+	for i := range len(s) {
+		var rep string
+		switch s[i] {
+		case '\\':
+			rep = `\\`
+		case '[':
+			rep = `\[`
+		case ']':
+			rep = `\]`
+		case '*':
+			rep = `\*`
+		case '_':
+			rep = `\_`
+		case '`':
+			rep = "\\`"
+		case '<':
+			rep = "&lt;"
+		case '>':
+			rep = "&gt;"
+		default:
+			continue
+		}
+		dst.WriteString(s[last:i])
+		dst.WriteString(rep)
+		last = i + 1
+	}
+	dst.WriteString(s[last:])
+}

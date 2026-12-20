@@ -353,32 +353,84 @@ func (s *Store) ingest(w http.ResponseWriter, r *http.Request) {
 			data = []byte(in.Text)
 		}
 	case "multipart/form-data":
-		if err := r.ParseMultipartForm(1 << 20); err != nil {
+		mr, err := r.MultipartReader()
+		if err != nil {
 			badInput(w, err)
 			return
 		}
-		form := r.MultipartForm
-		if len(form.File) != 1 || len(form.File["file"]) != 1 {
+		var sawFile bool
+		var fileName string
+		var sawTitle, sawAgent, sawNote, sawReqID bool
+		for {
+			part, err := mr.NextPart()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				badInput(w, err)
+				return
+			}
+			formName := part.FormName()
+			if formName == "file" {
+				if sawFile {
+					part.Close()
+					fail(w, 400, "expected one PDF file")
+					return
+				}
+				sawFile = true
+				fileName = part.FileName()
+				data, err = io.ReadAll(io.LimitReader(part, MaxBody+1))
+				part.Close()
+				if err != nil {
+					badInput(w, err)
+					return
+				}
+				if len(data) > MaxBody {
+					fail(w, 413, "body exceeds 32 MiB")
+					return
+				}
+				continue
+			}
+			if part.FileName() != "" {
+				part.Close()
+				fail(w, 400, "expected one PDF file")
+				return
+			}
+			val, err := io.ReadAll(io.LimitReader(part, 8193))
+			part.Close()
+			if err != nil {
+				badInput(w, err)
+				return
+			}
+			switch formName {
+			case "title":
+				if !sawTitle {
+					in.Title, sawTitle = string(val), true
+				}
+			case "source_agent":
+				if !sawAgent {
+					in.SourceAgent, sawAgent = string(val), true
+				}
+			case "note":
+				if !sawNote {
+					in.Note, sawNote = string(val), true
+				}
+			case "request_id":
+				if !sawReqID {
+					in.RequestID, sawReqID = string(val), true
+				}
+			}
+		}
+		if !sawFile {
 			fail(w, 400, "expected one PDF file")
-			return
-		}
-		part := form.File["file"][0]
-		f, err := part.Open()
-		if failed(w, err) {
-			return
-		}
-		defer f.Close()
-		data, err = io.ReadAll(f)
-		if failed(w, err) {
 			return
 		}
 		if !bytes.HasPrefix(data, []byte("%PDF-")) {
 			fail(w, 400, "expected PDF content")
 			return
 		}
-		in = submission{Title: r.PostForm.Get("title"), SourceAgent: r.PostForm.Get("source_agent"), Note: r.PostForm.Get("note"), RequestID: r.PostForm.Get("request_id")}
 		if in.Title == "" {
-			in.Title = part.Filename
+			in.Title = fileName
 		}
 	default:
 		fail(w, 415, "use application/json or multipart/form-data")

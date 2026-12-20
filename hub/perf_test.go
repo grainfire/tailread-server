@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"html/template"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -385,5 +386,70 @@ func TestManifestFigureAndStaticCaches(t *testing.T) {
 	}
 	if ws304 := do("GET", "/style.css", map[string]string{"If-None-Match": ws.Header().Get("ETag")}); ws304.Code != 304 {
 		t.Fatalf("static css 304: %d", ws304.Code)
+	}
+}
+
+func TestStreamingMultipartPDF(t *testing.T) {
+	s := testStore(t)
+	h := Handler(s, "")
+
+	send := func(build func(*multipart.Writer)) *httptest.ResponseRecorder {
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		build(mw)
+		mw.Close()
+		r := httptest.NewRequest("POST", "http://localhost/v1/items", &buf)
+		r.Header.Set("Content-Type", mw.FormDataContentType())
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+
+	// Valid >1 MiB PDF (previously spilled to disk via ParseMultipartForm).
+	bigPDF := append([]byte("%PDF-1.4\n"), bytes.Repeat([]byte("a"), 1500*1024)...)
+	bigPDF = append(bigPDF, []byte("\n%%EOF\n")...)
+	w := send(func(mw *multipart.Writer) {
+		mw.WriteField("note", "Big doc")
+		p, _ := mw.CreateFormFile("file", "big.pdf")
+		p.Write(bigPDF)
+	})
+	if w.Code != 200 {
+		t.Fatalf("big pdf status %d: %s", w.Code, w.Body.String())
+	}
+	var item Item
+	if err := json.Unmarshal(w.Body.Bytes(), &item); err != nil || item.Title != "big.pdf" || item.BodyBytes != int64(len(bigPDF)) {
+		t.Fatalf("unexpected big pdf item: %v %+v", err, item)
+	}
+
+	// Duplicate file part rejected.
+	wDup := send(func(mw *multipart.Writer) {
+		p1, _ := mw.CreateFormFile("file", "a.pdf")
+		p1.Write([]byte("%PDF-1.4\n%%EOF\n"))
+		p2, _ := mw.CreateFormFile("file", "b.pdf")
+		p2.Write([]byte("%PDF-1.4\n%%EOF\n"))
+	})
+	if wDup.Code != 400 {
+		t.Fatalf("expected 400 on duplicate file, got %d", wDup.Code)
+	}
+
+	// Unexpected second file field rejected.
+	wOther := send(func(mw *multipart.Writer) {
+		p1, _ := mw.CreateFormFile("file", "a.pdf")
+		p1.Write([]byte("%PDF-1.4\n%%EOF\n"))
+		p2, _ := mw.CreateFormFile("other", "b.pdf")
+		p2.Write([]byte("%PDF-1.4\n%%EOF\n"))
+	})
+	if wOther.Code != 400 {
+		t.Fatalf("expected 400 on extra file field, got %d", wOther.Code)
+	}
+
+	// Overlong metadata rejected.
+	wLong := send(func(mw *multipart.Writer) {
+		mw.WriteField("note", strings.Repeat("x", 8193))
+		p, _ := mw.CreateFormFile("file", "a.pdf")
+		p.Write([]byte("%PDF-1.4\n%%EOF\n"))
+	})
+	if wLong.Code != 400 {
+		t.Fatalf("expected 400 on long note, got %d", wLong.Code)
 	}
 }
