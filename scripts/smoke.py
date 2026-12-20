@@ -51,6 +51,10 @@ def add(*args, data=None):
                       env=dict(os.environ, TAILREAD_URL=base)))
 
 
+def cli(*args, data=None):
+    return subprocess.check_output([binary, *args], input=data, env=dict(os.environ, TAILREAD_URL=base))
+
+
 subprocess.run(["go", "build", "-o", binary, "."], cwd=root, check=True)
 with tempfile.TemporaryDirectory() as tmp:
     settings = Path(tmp) / "home"
@@ -80,6 +84,18 @@ with tempfile.TemporaryDirectory() as tmp:
         assert request(items + "/" + doc["id"] + "/body")[0] == pdf.read_bytes()
         manifest, tag = request(items)
         assert json.loads(manifest) == [doc, item]
+        tagged = add("-tag", "Smoke", "-tag", "notes", "-", data=b"# Tagged\n\nSmoke test body.")
+        assert tagged["tags"] == ["notes", "smoke"], tagged
+        found = json.loads(cli("search", "-json", "-tag", "smoke", "smoke test"))
+        assert [i["id"] for i in found["items"]] == [tagged["id"]], found
+        assert b"Smoke test body." in cli("read", tagged["id"])
+        cli("tag", "extra", "-", data=tagged["id"].encode())
+        cli("favorite", tagged["id"])
+        assert json.loads(cli("tags", "-json"))[0] == {"tag": "extra", "count": 1}
+        listed = json.loads(cli("list", "-json", "-favorite"))["items"]
+        assert listed[0]["tags"] == ["extra", "notes", "smoke"] and listed[0]["favorite"], listed
+        cli("delete", tagged["id"])
+        manifest, tag = request(items)
         request(items, headers={"If-None-Match": tag}, expected=304)
         request(items, "POST", b'{"url":"http://127.0.0.1/"}', 422, {"Content-Type":"application/json"})
         request(items, "POST", b'{}', 403, {"Origin":"https://example.org"})

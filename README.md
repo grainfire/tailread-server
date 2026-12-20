@@ -33,9 +33,10 @@ Tailread is one small Go program that builds on the Tailscale network you alread
 ## Features
 
 - **Save from anywhere.** Send a URL, Markdown, plain text, or a PDF from the command line.
-- **Made for agents.** The included [skill](skill/SKILL.md) teaches coding agents to save things for you. Retries do not create duplicates.
+- **Made for agents.** The included [skill](skill/SKILL.md) teaches coding agents to save things for you, tag them, and answer questions from what you saved. Retries do not create duplicates.
 - **Clean articles.** Tailread extracts the text of a web page and keeps links, tables, code, and figures where it can.
 - **Full-text search.** Search your inbox or archive, including text inside PDFs.
+- **Tags and favorites.** Tag and star items, filter by them, and select several items to tag, favorite, or archive at once.
 - **Comfortable reading.** Use dark mode, adjustable text, and zoomable figures. Your place in an article syncs between devices.
 - **Private by default.** The hub listens only on its own computer. Tailscale Serve makes it available to your tailnet, and the hub accepts only your Tailscale login.
 
@@ -92,12 +93,35 @@ On Linux without `shasum`, use `sha256sum -c -`. To install the skill for one ag
 
 ```sh
 tailread add https://go.dev/doc/effective_go
-tailread add -note "Read before Friday" ./report.pdf
+tailread add -note "Read before Friday" -tag go -tag style ./report.pdf
 echo "# Meeting notes" | tailread add -title "Meeting notes" -
 tailread status
 ```
 
 Or ask an agent with the skill installed: "Save this to my reading list."
+
+### Search, read, and organize
+
+| Command | What it does |
+| --- | --- |
+| `tailread search [flags] QUERY` | Full-text search of the inbox and archive, newest first |
+| `tailread list [flags]` | Recent items |
+| `tailread read [-max-chars N] [-offset N] [-outline] ID` | An item's text as Markdown, in chunks |
+| `tailread tags` | Tags in use, with counts |
+| `tailread tag [-remove\|-set] TAGS ID...` | Add, remove, or replace comma-separated tags |
+| `tailread favorite [-remove] ID...` | Mark or unmark favorites |
+| `tailread archive [-restore] ID...` | Archive items or return them to the inbox |
+| `tailread delete ID...` | Delete items |
+
+`search` and `list` accept `-tag` (repeat to require several), `-favorite`, `-status inbox|archived|all`, `-since` and `-until` (`YYYY-MM-DD`), and `-limit`. `read` prints up to 12,000 characters at a time and ends with the command for the next chunk. Every command accepts `-json` for scripts and agents. To act on many items, pass several IDs, or `-` to read IDs from standard input:
+
+```sh
+tailread search -json -tag copd deals | jq -r '.items[].id' | tailread tag deals-2026 -
+```
+
+Ask an agent: "What have I saved about COPD deals?" It searches your library, reads the best matches, and answers with links to them.
+
+In the web library, select the star to mark a favorite, and select a tag or **Favorites** to filter. Check the box beside several items to tag, favorite, or archive them together.
 
 Pages that block access or need a subscription may be saved as a link only. The [hub guide](docs/hub.md) lists size limits and other details.
 

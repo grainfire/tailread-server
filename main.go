@@ -21,7 +21,7 @@ func main() {
 }
 
 func run(args []string) error {
-	const usage = "usage: tailread setup [-yes|-show] [URL] | tailread status | tailread serve [-data data] [-port 8787] | tailread add [flags] URL|FILE|-"
+	usage := cli.Usage + "\n\nOn the hub computer:\n  serve [-data data] [-port 8787] [-tailscale-login LOGIN]"
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
@@ -33,8 +33,6 @@ func run(args []string) error {
 		return cli.Status()
 	case "setup":
 		return cli.Setup(args[1:])
-	case "add":
-		return cli.Add(args[1:])
 	case "help", "-h", "--help":
 		fmt.Println(usage)
 		return nil
@@ -63,6 +61,9 @@ func run(args []string) error {
 		log.Printf("Library http://%s/library", ln.Addr())
 		return server.Serve(ln)
 	default:
+		if command, ok := cli.Commands[args[0]]; ok {
+			return command(args[1:])
+		}
 		return errors.New(usage)
 	}
 }

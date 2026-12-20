@@ -28,6 +28,8 @@ func add(args []string, stdin io.Reader, stdout io.Writer) error {
 	agent := flags.String("agent", "", "source agent")
 	note := flags.String("note", "", "short reading note")
 	key := flags.String("key", "", "idempotency key for this save")
+	var tagList multiFlag
+	flags.Var(&tagList, "tag", "tag for the item (repeat, or separate with commas)")
 	flags.Usage = func() {
 		fmt.Fprintln(flags.Output(), "Usage: tailread add [flags] <URL|file|->")
 		flags.PrintDefaults()
@@ -45,7 +47,7 @@ func add(args []string, stdin io.Reader, stdout io.Writer) error {
 	}
 	fields := map[string]string{"title": *title, "source_agent": *agent, "note": *note}
 	var body bytes.Buffer
-	contentType, err := encode(&body, flags.Arg(0), stdin, fields)
+	contentType, err := encode(&body, flags.Arg(0), stdin, fields, tagList)
 	if err != nil {
 		return err
 	}
@@ -84,7 +86,7 @@ func add(args []string, stdin io.Reader, stdout io.Writer) error {
 	return err
 }
 
-func encode(dst *bytes.Buffer, src string, in io.Reader, fields map[string]string) (string, error) {
+func encode(dst *bytes.Buffer, src string, in io.Reader, fields map[string]string, tags []string) (string, error) {
 	lower := strings.ToLower(src)
 	if strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://") {
 		fields["url"] = src
@@ -114,6 +116,11 @@ func encode(dst *bytes.Buffer, src string, in io.Reader, fields map[string]strin
 					return "", err
 				}
 			}
+			for _, tag := range tags {
+				if err := w.WriteField("tags", tag); err != nil {
+					return "", err
+				}
+			}
 			file, err := w.CreateFormFile("file", "upload.pdf")
 			if err != nil {
 				return "", err
@@ -128,9 +135,16 @@ func encode(dst *bytes.Buffer, src string, in io.Reader, fields map[string]strin
 		}
 		fields["text"] = string(data)
 	}
+	payload := map[string]any{}
+	for name, value := range fields {
+		payload[name] = value
+	}
+	if len(tags) > 0 {
+		payload["tags"] = tags
+	}
 	enc := json.NewEncoder(dst)
 	enc.SetEscapeHTML(false)
-	return "application/json", enc.Encode(fields)
+	return "application/json", enc.Encode(payload)
 }
 
 var client = http.Client{

@@ -16,10 +16,10 @@ func main() {
 		err = cli.Status()
 	case len(args) > 0 && args[0] == "setup":
 		err = cli.Setup(args[1:])
-	case len(args) > 0 && args[0] == "add":
-		err = cli.Add(args[1:])
+	case len(args) > 0 && cli.Commands[args[0]] != nil:
+		err = cli.Commands[args[0]](args[1:])
 	default:
-		fmt.Println("usage: tailread setup [-yes|-show] [URL] | tailread status | tailread add [flags] URL|FILE|-")
+		fmt.Println(cli.Usage)
 		if len(args) != 1 || (args[0] != "--help" && args[0] != "-h") {
 			os.Exit(2)
 		}
