@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -17,7 +19,32 @@ import (
 
 type Store struct {
 	db    *sql.DB
+	rdb   *sql.DB
 	blobs string
+
+	stmts storeStmts
+
+	itemsVer atomic.Uint64
+	posVer   atomic.Uint64
+}
+
+type storeStmts struct {
+	get          *sql.Stmt
+	getWithPos   *sql.Stmt
+	byRequest    *sql.Stmt
+	list         *sql.Stmt
+	listStatus   *sql.Stmt
+	statusCounts *sql.Stmt
+	figure       *sql.Stmt
+	figureExists *sql.Stmt
+	bodyDigest   *sql.Stmt
+
+	setStatus   *sql.Stmt
+	setPosition *sql.Stmt
+	insertItem  *sql.Stmt
+	insertFig   *sql.Stmt
+	insertIllus *sql.Stmt
+	insertFTS   *sql.Stmt
 }
 
 func Open(dir string) (*Store, error) {
@@ -29,8 +56,10 @@ func Open(dir string) (*Store, error) {
 	if err := os.MkdirAll(blobs, 0700); err != nil {
 		return nil, err
 	}
-	path := url.URL{Scheme: "file", Path: filepath.Join(dir, "tailread.db")}
-	db, err := sql.Open("sqlite", path.String())
+	base := url.URL{Scheme: "file", Path: filepath.Join(dir, "tailread.db")}
+	writerDSN := base
+	writerDSN.RawQuery = "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-8000)"
+	db, err := sql.Open("sqlite", writerDSN.String())
 	if err != nil {
 		return nil, err
 	}
@@ -51,15 +80,105 @@ func Open(dir string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	s := &Store{db, blobs}
+	s := &Store{db: db, blobs: blobs}
 	if err := s.initLibrary(); err != nil {
 		db.Close()
+		return nil, err
+	}
+	readerDSN := base
+	readerDSN.RawQuery = "_pragma=busy_timeout(5000)&_pragma=query_only(ON)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-8000)"
+	rdb, err := sql.Open("sqlite", readerDSN.String())
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	readers := min(4, max(2, runtime.GOMAXPROCS(0)))
+	rdb.SetMaxOpenConns(readers)
+	rdb.SetMaxIdleConns(readers)
+	s.rdb = rdb
+	if err := s.prepareStatements(); err != nil {
+		s.Close()
 		return nil, err
 	}
 	return s, nil
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) prepareStatements() error {
+	prep := func(db *sql.DB, dst **sql.Stmt, query string) error {
+		st, err := db.Prepare(query)
+		if err != nil {
+			return err
+		}
+		*dst = st
+		return nil
+	}
+	for _, spec := range []struct {
+		db    *sql.DB
+		dst   **sql.Stmt
+		query string
+	}{
+		{s.rdb, &s.stmts.get, "SELECT " + columns + " FROM items WHERE id=?"},
+		{s.rdb, &s.stmts.getWithPos, "SELECT " + columns + ", COALESCE(positions.progress, 0) FROM items LEFT JOIN positions USING(id) WHERE items.id=?"},
+		{s.rdb, &s.stmts.byRequest, "SELECT " + columns + " FROM items WHERE request_id=?"},
+		{s.rdb, &s.stmts.list, "SELECT " + columns + " FROM items ORDER BY rowid DESC"},
+		{s.rdb, &s.stmts.listStatus, "SELECT items.id,kind,title,coalesce(source_url,''),coalesce(source_agent,''),coalesce(note,''),created_at,coalesce(progress,0) FROM items LEFT JOIN positions USING(id) WHERE status=? ORDER BY items.rowid DESC"},
+		{s.rdb, &s.stmts.statusCounts, "SELECT status, count(*) FROM items WHERE status IN ('inbox','archived') GROUP BY status"},
+		{s.rdb, &s.stmts.figure, "SELECT media,data FROM figures JOIN illustrations USING(hash) WHERE hash=? LIMIT 1"},
+		{s.rdb, &s.stmts.figureExists, "SELECT 1 FROM illustrations WHERE hash=? LIMIT 1"},
+		{s.rdb, &s.stmts.bodyDigest, "SELECT body_sha256 FROM items WHERE id=? AND status!='deleted' AND body_sha256 IS NOT NULL"},
+		{s.db, &s.stmts.setStatus, "UPDATE items SET status=?, updated_at=? WHERE id=? AND status!='deleted' AND status!=? RETURNING " + columns},
+		{s.db, &s.stmts.setPosition, "INSERT INTO positions(id,progress) SELECT id,? FROM items WHERE id=? AND status!='deleted' AND kind='article' ON CONFLICT(id) DO UPDATE SET progress=excluded.progress WHERE progress!=excluded.progress"},
+		{s.db, &s.stmts.insertItem, `INSERT INTO items
+ (id,kind,title,source_url,source_agent,note,status,body_sha256,body_bytes,request_id,created_at,updated_at)
+ VALUES(?,?,?,NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),'inbox',NULLIF(?,''),?,NULLIF(?,''),?,?)
+ ON CONFLICT(request_id) DO NOTHING RETURNING ` + columns},
+		{s.db, &s.stmts.insertFig, "INSERT OR IGNORE INTO figures VALUES(?,?,?)"},
+		{s.db, &s.stmts.insertIllus, "INSERT INTO illustrations VALUES(?,?)"},
+		{s.db, &s.stmts.insertFTS, "INSERT INTO library_fts(item_id,metadata,body) VALUES(?,?,?)"},
+	} {
+		if err := prep(spec.db, spec.dst, spec.query); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) Close() error {
+	var firstErr error
+	closeStmt := func(st *sql.Stmt) {
+		if st != nil {
+			if err := st.Close(); err != nil && firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+	closeStmt(s.stmts.get)
+	closeStmt(s.stmts.getWithPos)
+	closeStmt(s.stmts.byRequest)
+	closeStmt(s.stmts.list)
+	closeStmt(s.stmts.listStatus)
+	closeStmt(s.stmts.statusCounts)
+	closeStmt(s.stmts.figure)
+	closeStmt(s.stmts.figureExists)
+	closeStmt(s.stmts.bodyDigest)
+	closeStmt(s.stmts.setStatus)
+	closeStmt(s.stmts.setPosition)
+	closeStmt(s.stmts.insertItem)
+	closeStmt(s.stmts.insertFig)
+	closeStmt(s.stmts.insertIllus)
+	closeStmt(s.stmts.insertFTS)
+	if s.rdb != nil {
+		if err := s.rdb.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	if s.db != nil {
+		if err := s.db.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
 
 const columns = `id,kind,title,COALESCE(source_url,''),COALESCE(source_agent,''),COALESCE(note,''),
  status,COALESCE(body_sha256,''),body_bytes,COALESCE(request_id,''),created_at,updated_at`
@@ -72,15 +191,29 @@ func scanItem(row interface{ Scan(...any) error }) (Item, error) {
 }
 
 func (s *Store) Get(id string) (Item, error) {
-	return scanItem(s.db.QueryRow("SELECT "+columns+" FROM items WHERE id=?", id))
+	return scanItem(s.stmts.get.QueryRow(id))
+}
+
+func (s *Store) getWithPosition(id string) (Item, int, error) {
+	var i Item
+	var pos int
+	err := s.stmts.getWithPos.QueryRow(id).Scan(&i.ID, &i.Kind, &i.Title, &i.SourceURL, &i.SourceAgent, &i.Note,
+		&i.Status, &i.BodySHA256, &i.BodyBytes, &i.RequestID, &i.CreatedAt, &i.UpdatedAt, &pos)
+	return i, pos, err
 }
 
 func (s *Store) ByRequest(key string) (Item, error) {
-	return scanItem(s.db.QueryRow("SELECT "+columns+" FROM items WHERE request_id=?", key))
+	return scanItem(s.stmts.byRequest.QueryRow(key))
 }
 
 func (s *Store) List() ([]Item, error) {
-	rows, err := s.db.Query("SELECT " + columns + " FROM items ORDER BY rowid DESC")
+	var rows *sql.Rows
+	var err error
+	if s.stmts.list != nil {
+		rows, err = s.stmts.list.Query()
+	} else {
+		rows, err = s.db.Query("SELECT " + columns + " FROM items ORDER BY rowid DESC")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -100,10 +233,21 @@ func (s *Store) Put(i Item, body []byte) (Item, error) {
 	return s.put(i, body, nil)
 }
 func (s *Store) put(i Item, body []byte, images figures) (Item, error) {
+	if i.RequestID != "" {
+		if old, err := s.ByRequest(i.RequestID); err == nil {
+			return old, nil
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return Item{}, err
+		}
+	}
 	var digest string
 	if len(body) > 0 {
 		hash := sha256.Sum256(body)
 		digest = hex.EncodeToString(hash[:])
+		// Publish content-addressed blob before taking the SQLite write lock.
+		if err := s.publish(digest, body); err != nil {
+			return Item{}, err
+		}
 	}
 	indexed := searchable(i, body)
 	tx, err := s.db.Begin()
@@ -112,10 +256,7 @@ func (s *Store) put(i Item, body []byte, images figures) (Item, error) {
 	}
 	defer tx.Rollback()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	stored, err := scanItem(tx.QueryRow(`INSERT INTO items
- (id,kind,title,source_url,source_agent,note,status,body_sha256,body_bytes,request_id,created_at,updated_at)
- VALUES(?,?,?,NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),'inbox',NULLIF(?,''),?,NULLIF(?,''),?,?)
- ON CONFLICT(request_id) DO NOTHING RETURNING `+columns,
+	stored, err := scanItem(tx.Stmt(s.stmts.insertItem).QueryRow(
 		uuid.NewString(), i.Kind, i.Title, i.SourceURL, i.SourceAgent, i.Note, digest, len(body), i.RequestID, now, now))
 	if errors.Is(err, sql.ErrNoRows) {
 		return scanItem(tx.QueryRow("SELECT "+columns+" FROM items WHERE request_id=?", i.RequestID))
@@ -123,23 +264,26 @@ func (s *Store) put(i Item, body []byte, images figures) (Item, error) {
 	if err != nil {
 		return Item{}, err
 	}
-	if digest != "" {
-		if err := s.publish(digest, body); err != nil {
-			return Item{}, err
+	if len(images) > 0 {
+		insertFig := tx.Stmt(s.stmts.insertFig)
+		insertIllus := tx.Stmt(s.stmts.insertIllus)
+		for hash, data := range images {
+			if _, err := insertFig.Exec(hash, http.DetectContentType(data), data); err != nil {
+				return Item{}, err
+			}
+			if _, err := insertIllus.Exec(stored.ID, hash); err != nil {
+				return Item{}, err
+			}
 		}
 	}
-	for hash, data := range images {
-		if _, err := tx.Exec("INSERT OR IGNORE INTO figures VALUES(?,?,?)", hash, http.DetectContentType(data), data); err != nil {
-			return Item{}, err
-		}
-		if _, err := tx.Exec("INSERT INTO illustrations VALUES(?,?)", stored.ID, hash); err != nil {
-			return Item{}, err
-		}
-	}
-	if err := indexItem(tx, stored, indexed); err != nil {
+	if err := s.indexItemStmt(tx, stored, indexed); err != nil {
 		return Item{}, err
 	}
-	return stored, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return Item{}, err
+	}
+	s.itemsVer.Add(1)
+	return stored, nil
 }
 
 func (s *Store) publish(digest string, body []byte) error {
@@ -176,27 +320,50 @@ func (s *Store) publish(digest string, body []byte) error {
 }
 
 func (s *Store) SetStatus(id, status string) (Item, error) {
-	i, err := scanItem(s.db.QueryRow(`UPDATE items SET status=?, updated_at=?
- WHERE id=? AND status!='deleted' AND status!=? RETURNING `+columns,
+	i, err := scanItem(s.stmts.setStatus.QueryRow(
 		status, time.Now().UTC().Format(time.RFC3339Nano), id, status))
 	if errors.Is(err, sql.ErrNoRows) {
 		return s.Get(id)
 	}
+	if err == nil {
+		s.itemsVer.Add(1)
+	}
 	return i, err
+}
+
+func validHexDigest(digest string) bool {
+	if len(digest) != 64 {
+		return false
+	}
+	for i := range len(digest) {
+		c := digest[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Store) blobPath(digest string) (string, error) {
+	if !validHexDigest(digest) {
+		return "", errors.New("invalid blob digest")
+	}
+	return filepath.Join(s.blobs, digest), nil
+}
+
+func (s *Store) openBlob(digest string) (*os.File, error) {
+	path, err := s.blobPath(digest)
+	if err != nil {
+		return nil, err
+	}
+	return os.Open(path)
 }
 
 func (s *Store) Body(i Item) (*os.File, error) {
 	var digest string
-	err := s.db.QueryRow(`SELECT body_sha256 FROM items
-	 WHERE id=? AND status!='deleted' AND body_sha256 IS NOT NULL`, i.ID).Scan(&digest)
+	err := s.stmts.bodyDigest.QueryRow(i.ID).Scan(&digest)
 	if err != nil {
 		return nil, err
 	}
-	if len(digest) != 64 {
-		return nil, errors.New("invalid blob digest")
-	}
-	if _, err := hex.DecodeString(digest); err != nil {
-		return nil, err
-	}
-	return os.Open(filepath.Join(s.blobs, digest))
+	return s.openBlob(digest)
 }

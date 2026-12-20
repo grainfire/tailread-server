@@ -83,12 +83,25 @@ func (images figures) capture(ctx context.Context, root *html.Node, base *url.UR
 }
 
 func (s *Store) figure(w http.ResponseWriter, r *http.Request) {
+	hash := r.PathValue("hash")
+	etag := `"` + hash + `"`
+	if matchETag(r.Header.Get("If-None-Match"), etag) {
+		var exists int
+		if failed(w, s.stmts.figureExists.QueryRow(hash).Scan(&exists)) {
+			return
+		}
+		w.Header().Set("ETag", etag)
+		w.Header().Set("Cache-Control", "private, max-age=86400, immutable")
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
 	var data []byte
 	var media string
-	err := s.db.QueryRow("SELECT media,data FROM figures JOIN illustrations USING(hash) WHERE hash=? LIMIT 1", r.PathValue("hash")).Scan(&media, &data)
+	err := s.stmts.figure.QueryRow(hash).Scan(&media, &data)
 	if failed(w, err) {
 		return
 	}
+	w.Header().Set("ETag", etag)
 	w.Header().Set("Content-Type", media)
 	w.Header().Set("Cache-Control", "private, max-age=86400, immutable")
 	w.Write(data)

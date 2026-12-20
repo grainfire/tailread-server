@@ -100,6 +100,13 @@ func searchable(i Item, data []byte) string {
 	return body
 }
 
+func (s *Store) indexItemStmt(tx *sql.Tx, i Item, body string) error {
+	date, _ := time.Parse(time.RFC3339, i.CreatedAt)
+	meta := strings.Join([]string{i.Title, i.Note, i.SourceURL, i.SourceAgent, i.CreatedAt, date.Format("Jan 2, 2006"), i.Kind}, " ")
+	_, err := tx.Stmt(s.stmts.insertFTS).Exec(i.ID, meta, body)
+	return err
+}
+
 func indexItem(tx *sql.Tx, i Item, body string) error {
 	date, _ := time.Parse(time.RFC3339, i.CreatedAt)
 	meta := strings.Join([]string{i.Title, i.Note, i.SourceURL, i.SourceAgent, i.CreatedAt, date.Format("Jan 2, 2006"), i.Kind}, " ")
@@ -116,22 +123,32 @@ type result struct {
 }
 
 func (s *Store) results(ctx context.Context, status, q string) ([]result, error) {
-	query := "SELECT items.id,kind,title,coalesce(source_url,''),coalesce(source_agent,''),coalesce(note,''),created_at,coalesce(progress,0),"
-	args := []any{status}
 	if q == "" {
-		query += "'' FROM items LEFT JOIN positions USING(id) WHERE status=?"
-	} else {
-		terms := words.FindAllString(q, 24)
-		if len(terms) == 0 {
-			return nil, nil
+		rows, err := s.stmts.listStatus.QueryContext(ctx, status)
+		if err != nil {
+			return nil, err
 		}
-		for k, t := range terms {
-			terms[k] = `"` + t + `"*`
+		defer rows.Close()
+		var out []result
+		for rows.Next() {
+			var x result
+			x.Status = status
+			if err = rows.Scan(&x.ID, &x.Kind, &x.Title, &x.SourceURL, &x.SourceAgent, &x.Note, &x.CreatedAt, &x.Progress); err != nil {
+				return nil, err
+			}
+			out = append(out, x)
 		}
-		query += `snippet(library_fts,2,char(1),char(2),'…',32) FROM library_fts CROSS JOIN items ON items.id=item_id LEFT JOIN positions USING(id) WHERE status=? AND library_fts MATCH ?`
-		args = append(args, strings.Join(terms, " AND "))
+		return out, rows.Err()
 	}
-	rows, err := s.db.QueryContext(ctx, query+" ORDER BY items.rowid DESC", args...)
+	terms := words.FindAllString(q, 24)
+	if len(terms) == 0 {
+		return nil, nil
+	}
+	for k, t := range terms {
+		terms[k] = `"` + t + `"*`
+	}
+	const searchQuery = `SELECT items.id,kind,title,coalesce(source_url,''),coalesce(source_agent,''),coalesce(note,''),created_at,coalesce(progress,0),snippet(library_fts,2,char(1),char(2),'…',32) FROM library_fts CROSS JOIN items ON items.id=item_id LEFT JOIN positions USING(id) WHERE status=? AND library_fts MATCH ? ORDER BY items.rowid DESC`
+	rows, err := s.rdb.QueryContext(ctx, searchQuery, status, strings.Join(terms, " AND "))
 	if err != nil {
 		return nil, err
 	}
@@ -158,9 +175,11 @@ func (s *Store) position(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "invalid position")
 		return
 	}
-	_, err := s.db.Exec(`INSERT INTO positions(id,progress) SELECT id,? FROM items WHERE id=? AND status!='deleted' AND kind='article'
- ON CONFLICT(id) DO UPDATE SET progress=excluded.progress WHERE progress!=excluded.progress`, *value, r.PathValue("id"))
+	res, err := s.stmts.setPosition.Exec(*value, r.PathValue("id"))
 	if !failed(w, err) {
+		if n, _ := res.RowsAffected(); n > 0 {
+			s.posVer.Add(1)
+		}
 		w.WriteHeader(204)
 	}
 }

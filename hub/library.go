@@ -5,9 +5,9 @@ import (
 	"embed"
 	"golang.org/x/net/html"
 	"html/template"
-	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -80,12 +80,21 @@ func (s *Store) library(w http.ResponseWriter, r *http.Request) {
 	}
 	counts := map[string]int{}
 	if q == "" {
-		for _, key := range []string{"inbox", "archived"} {
+		rows, err := s.stmts.statusCounts.QueryContext(r.Context())
+		if failed(w, err) {
+			return
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var k string
 			var n int
-			if failed(w, s.db.QueryRow("SELECT count(*) FROM items WHERE status=?", key).Scan(&n)) {
+			if failed(w, rows.Scan(&k, &n)) {
 				return
 			}
-			counts[key] = n
+			counts[k] = n
+		}
+		if failed(w, rows.Err()) {
+			return
 		}
 	}
 	name := "library.html"
@@ -124,29 +133,24 @@ func renderText(data []byte, webArticle bool) (template.HTML, error) {
 }
 
 func (s *Store) reader(w http.ResponseWriter, r *http.Request) {
-	i, err := s.Get(r.PathValue("id"))
+	i, position, err := s.getWithPosition(r.PathValue("id"))
 	if failed(w, err) {
 		return
 	}
-	if i.Kind != "article" || i.Status == "deleted" {
+	if i.Kind != "article" || i.Status == "deleted" || i.BodySHA256 == "" {
 		fail(w, 404, "article unavailable")
 		return
 	}
-	f, err := s.Body(i)
+	path, err := s.blobPath(i.BodySHA256)
 	if failed(w, err) {
 		return
 	}
-	defer f.Close()
-	data, err := io.ReadAll(f)
+	data, err := os.ReadFile(path)
 	if failed(w, err) {
 		return
 	}
 	body, err := renderText(data, i.SourceURL != "")
 	if failed(w, err) {
-		return
-	}
-	var position int
-	if failed(w, s.db.QueryRow("SELECT coalesce((SELECT progress FROM positions WHERE id=?),0)", i.ID).Scan(&position)) {
 		return
 	}
 	page(w, "reader.html", struct {

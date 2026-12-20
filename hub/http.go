@@ -113,17 +113,22 @@ func (s *Store) body(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/read/"+item.ID, http.StatusFound)
 		return
 	}
-	f, err := s.Body(item)
-	if failed(w, err) {
-		return
-	}
-	defer f.Close()
-	w.Header().Set("ETag", `"`+item.BodySHA256+`"`)
+	etag := `"` + item.BodySHA256 + `"`
+	w.Header().Set("ETag", etag)
 	if item.Kind == "pdf" {
 		w.Header().Set("Content-Type", "application/pdf")
 	} else {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	}
+	if matchETag(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	f, err := s.openBlob(item.BodySHA256)
+	if failed(w, err) {
+		return
+	}
+	defer f.Close()
 	http.ServeContent(w, r, "", time.Time{}, f)
 }
 
@@ -288,4 +293,24 @@ func badInput(w http.ResponseWriter, err error) {
 		return
 	}
 	fail(w, 400, "invalid request body")
+}
+
+// matchETag checks an HTTP If-None-Match header against a quoted strong ETag.
+func matchETag(header, etag string) bool {
+	if header == "" || etag == "" {
+		return false
+	}
+	for header != "" {
+		var part string
+		part, header, _ = strings.Cut(header, ",")
+		part = strings.TrimSpace(part)
+		if part == "*" {
+			return true
+		}
+		part = strings.TrimPrefix(part, "W/")
+		if part == etag {
+			return true
+		}
+	}
+	return false
 }
