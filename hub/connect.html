@@ -1,0 +1,11 @@
+{{template "head" "Connect"}}
+<header><div class="bar">{{template "logo"}}{{template "theme"}}</div></header>
+<main class="reader connect">
+<h1>Connect a device</h1>
+<p>Install the Tailread client on a device signed in to your Tailscale account. Then run this command there.</p>
+<h2>Client setup</h2>
+<div class="copy"><code id="command">tailread setup {{.}}</code><button type="button" data-copy="command" aria-label="Copy setup command">Copy</button></div>
+<h2>Hub address</h2>
+<div class="copy"><code id="address">{{.}}</code><button type="button" data-copy="address" aria-label="Copy hub address">Copy</button></div>
+<p id="copied" role="status"></p>
+</main></body></html>

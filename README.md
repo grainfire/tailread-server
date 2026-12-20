@@ -1,0 +1,170 @@
+<h1 align="center">Tailread</h1>
+
+<p align="center">A private read-later library for you and your AI agents, served only on your Tailscale network.</p>
+
+<p align="center">
+  <a href="https://github.com/grainfire/tailread-server/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/grainfire/tailread-server"></a>
+  <a href="go.mod"><img alt="Go version" src="https://img.shields.io/github/go-mod/go-version/grainfire/tailread-server"></a>
+</p>
+
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#usage">Usage</a> ·
+  <a href="#configuration">Configuration</a> ·
+  <a href="docs/hub.md">Hub guide</a> ·
+  <a href="SPEC.md">API</a>
+</p>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/library-dark.png">
+  <img alt="The Tailread library, showing an inbox with sample articles, notes and a PDF" src="docs/images/library-light.png">
+</picture>
+
+Tailread runs on a computer you own. Agents and scripts save links, notes, and PDFs with one command, and you read them in a browser on any of your devices.
+
+## Features
+
+- **Save from anywhere.** Send a URL, Markdown, plain text, or a PDF from the command line.
+- **Made for agents.** The included [skill](skill/SKILL.md) teaches coding agents to save things for you. Retries do not create duplicates.
+- **Clean articles.** Tailread extracts the text of a web page and keeps links, tables, code, and figures where it can.
+- **Full-text search.** Search your inbox or archive, including text inside PDFs.
+- **Comfortable reading.** Use dark mode, adjustable text, and zoomable figures. Your place in an article syncs between devices.
+- **Private by default.** The hub listens only on its own computer. Tailscale Serve makes it available to your tailnet, and the hub accepts only your Tailscale login.
+
+## Quick start
+
+You need [Tailscale](https://tailscale.com/download) on each device, signed in to the same personal account. [MagicDNS and HTTPS certificates](https://login.tailscale.com/admin/dns) must be on for your tailnet. Release downloads include macOS and Linux builds for ARM64 and x86-64.
+
+### 1. Set up the hub
+
+Choose a Mac that stays on. It needs Python 3.9 or newer and the `tailscale` command on its PATH. In a new folder, run:
+
+```sh
+curl -fsSLO https://github.com/grainfire/tailread-server/releases/latest/download/tailread-server.tar.gz
+curl -fsSLO https://github.com/grainfire/tailread-server/releases/latest/download/SHA256SUMS
+grep ' tailread-server.tar.gz$' SHA256SUMS | shasum -a 256 -c -
+tar -xzf tailread-server.tar.gz
+python3 tailread-server/install-hub.py
+```
+
+Stop if the checksum does not match. The last command only checks your setup. If it passes, install the hub:
+
+```sh
+python3 tailread-server/install-hub.py --install
+```
+
+The installer finds the Mac's Tailscale address, starts the hub as a background service, and prints the command for connecting your other devices. The server includes the command-line client, so skip step 2 on this Mac.
+
+For PDF text search, install [Poppler](https://poppler.freedesktop.org/) on the hub, for example with `brew install poppler`. To use Linux, see [Run the hub on Linux](#run-the-hub-on-linux).
+
+### 2. Connect your other devices
+
+On each Mac or Linux computer that will save items, use a new folder and run:
+
+```sh
+curl -fsSLO https://github.com/grainfire/tailread-server/releases/latest/download/tailread-client.tar.gz
+curl -fsSLO https://github.com/grainfire/tailread-server/releases/latest/download/SHA256SUMS
+grep ' tailread-client.tar.gz$' SHA256SUMS | shasum -a 256 -c -
+tar -xzf tailread-client.tar.gz
+sh tailread-client/install.sh
+```
+
+The installer adds `tailread` to `~/.local/bin`, installs the agent skill for Codex, Gemini, and Claude, and starts `tailread setup`. Setup looks for a hub on your own online devices and asks before saving it:
+
+```text
+Looking for a Tailread hub on your online devices in your-tailnet.ts.net (3 to check)
+Use https://your-hub.your-tailnet.ts.net? [Y/n]
+```
+
+Make sure `~/.local/bin` is on your PATH. Phones and tablets need no client for reading: open the library address in a browser.
+
+On Linux without `shasum`, use `sha256sum -c -`. To install the skill for one agent only, add `codex`, `gemini`, or `claude` after `install.sh`. The installer does not overwrite files that differ, so see [how to upgrade](docs/hub.md#upgrade) if you have an older version.
+
+## Usage
+
+```sh
+tailread add https://go.dev/doc/effective_go
+tailread add -note "Read before Friday" ./report.pdf
+echo "# Meeting notes" | tailread add -title "Meeting notes" -
+tailread status
+```
+
+Or ask an agent with the skill installed: "Save this to my reading list."
+
+Pages that block access or need a subscription may be saved as a link only. The [hub guide](docs/hub.md) lists size limits and other details.
+
+## Configuration
+
+`tailread setup` is the only step most people need.
+
+| Command | What it does |
+| --- | --- |
+| `tailread setup` | Finds your hub and asks before saving it |
+| `tailread setup -yes` | Saves the hub without asking if there is exactly one |
+| `tailread setup https://your-hub.your-tailnet.ts.net` | Checks and saves a specific hub |
+| `tailread setup -show` | Prints the current hub and where it is set |
+
+If setup cannot find the hub, open the library, select **Connect a device**, and copy the command shown there.
+
+Set `TAILREAD_URL` to override the saved hub, for example in a script or a container.
+
+### Run the hub on Linux
+
+There is no Linux installer for the hub yet. You can start it yourself from the extracted server archive. Use `linux-arm64` on ARM computers.
+
+```sh
+tailread-server/bin/linux-amd64 serve -data ./data
+```
+
+This opens a local library at <http://127.0.0.1:8787/library>. To share it with your own devices, start it with your Tailscale login and turn on Serve:
+
+```sh
+tailread-server/bin/linux-amd64 serve -data ./data -tailscale-login you@example.com
+tailscale serve --bg --https=443 http://127.0.0.1:8787
+```
+
+Always include `-tailscale-login` when using Serve. Do not use Tailscale Funnel or another proxy with Tailread.
+
+## How it works
+
+```mermaid
+flowchart LR
+  agents["Agents and scripts<br/>tailread add"]
+  browser["Browser<br/>on your devices"]
+  subgraph hub["Your hub computer"]
+    serve["Tailscale Serve<br/>HTTPS and identity"]
+    app["Tailread<br/>127.0.0.1:8787"]
+    data[("SQLite and files")]
+    serve --> app --> data
+  end
+  agents -->|tailnet| serve
+  browser -->|tailnet| serve
+  app -->|fetches saved pages| web["Public web"]
+```
+
+The hub is one Go program. It stores the library on its own disk and never fetches addresses on your private network.
+
+## Project status
+
+Tailread is young and built for one person per hub. The hub, its macOS installer, the web reader, the command-line client, and the agent skill work today. Reading needs a connection to the hub. Native apps and offline reading are not included. The [spec](SPEC.md) describes how clients can sync for offline use.
+
+## Development
+
+Use the Go version in [go.mod](go.mod).
+
+```sh
+go build -o build/tailread .
+go test -race ./...
+go vet ./...
+python3 scripts/smoke.py
+scripts/package.sh
+```
+
+The last command builds the release archives and checksums in `dist/`.
+
+- [Hub guide](docs/hub.md): local development, installation, upgrades, and removal
+- [Spec](SPEC.md): HTTP API, data model, and sync rules
+
+## License
+
+Tailread is available under the [MIT License](LICENSE). Release archives include the licenses of third-party software in `THIRD_PARTY_NOTICES.txt`.

@@ -1,0 +1,101 @@
+# Run Tailread
+
+## Try the hub locally
+
+Use the Go version in `go.mod`. From the repository root, run these commands.
+
+```sh
+go build -o build/tailread .
+build/tailread serve -data ./data
+```
+
+In a second terminal, point the CLI at the local hub.
+
+```sh
+export TAILREAD_URL=http://127.0.0.1:8787
+build/tailread status
+build/tailread add -agent codex -key "$(uuidgen)" https://go.dev/doc/effective_go
+printf '# Notes\nRead on the train.\n' | build/tailread add -title Notes -
+open "$TAILREAD_URL/library"
+```
+
+Select a title to read its saved text or PDF. A **Link only** title opens the original site. Use **Archive** in the list or reader to move an item out of the inbox. Select **Restore** in the archive to return it. Search starts in Inbox. Switch to Archive to search archived items with the same query. SQLite FTS5 matches word prefixes in article text, metadata, and extracted PDF text. It indexes saved content once on upgrade and new content at ingest. PDF indexing needs Poppler’s `pdftotext` in PATH or under `/opt/homebrew/bin`. It uses up to 4 MiB of extracted text and skips extraction after eight seconds. Scans without a text layer and failed extractions remain searchable by metadata.
+
+While searching, the banner gives way to the match count for the active tab. Highlighted excerpts focus on the matching passage.
+
+The moon button switches between light and dark. The initial theme follows your system. Article reading position syncs as a percentage after a pause or on leaving the page. The last update received by the hub wins. PDFs open in the device viewer.
+
+Select **Enlarge** on a saved figure, then **Zoom in** to inspect details. Scroll to pan. Use **Fit to screen**, **Close**, or Escape to return. Dark mode changes the background behind transparent images without recoloring the chart.
+
+New HTML captures retain heading levels, inline code, emphasis, superscripts, subscripts, and public web links that survive article extraction. Citation links open the original source. Tailread converts basic tables to Markdown and saves static PNG, JPEG, GIF, and WebP figures found by Readability. It attempts up to 12 images with a combined 12-second timeout, 4 MiB per image, and 12 MiB of saved images per article. Interactive charts and complex table layouts may require the original page. Existing articles keep their original bodies.
+
+In the reader, select **Aa** to cycle through text sizes. The browser remembers your choice. Stop the server with Ctrl+C. Run `unset TAILREAD_URL` to return to your saved hub.
+
+## Install a hub on a Mac
+
+Use a personal Tailscale account on an untagged Mac that stays on. Connect to Tailscale, then enable MagicDNS and HTTPS certificates on the [DNS page](https://login.tailscale.com/admin/dns) of the admin console. The installer needs Python 3.9 or newer, the Tailscale CLI, and a logged-in macOS desktop session. Building from source also needs Go.
+
+In an extracted server archive the installer is `tailread-server/install-hub.py`. In the repository it is `scripts/install-hub.py`.
+
+1. Run `python3 scripts/install-hub.py` to check the node, account, HTTPS domain, Serve configuration, and launch agent file.
+2. Run `python3 scripts/install-hub.py --install` to install or update the service. This replaces the Tailread executable and restarts the user agent. It leaves the library in place. The installer reads the Mac's address from Tailscale, saves it for the local CLI, and prints the setup command for your other devices.
+3. On a device signed into the same Tailscale account, open the library URL printed by the installer. If the Mac's Tailscale name changes, run the installer again here and `tailread setup` on each client.
+4. Run `tailread status` from a shell with `~/.local/bin` on its path. The command checks the manifest and reports the local Tailscale state on connection failure when the CLI is available.
+
+The installer configures [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) on the node's tailnet HTTPS port 443. It refuses an existing conflicting route or active Funnel. The Go process binds only to `127.0.0.1:8787`. No router configuration is needed. The installer leaves other Serve ports alone.
+
+Serve supplies the authenticated user's login and strips client-supplied identity headers. The installed hub rejects requests with a missing or different login. Tagged devices lack a user identity. Local processes on the Mac can supply the header directly, so the Mac and its users must be trusted. Never forward another proxy or public listener to this port. The standalone development command accepts local hosts without a login.
+
+The LaunchAgent runs after macOS login. Check `launchctl print gui/$(id -u)/net.tailread.hub` and `tailscale serve status` to diagnose startup. The database, blobs, and hub log live under `~/Library/Application Support/Tailread/`. Back up the whole directory while the hub is stopped. Deletion hides the body and retains a tombstone. It does not erase stored bytes.
+
+To disable Tailread, confirm that Serve's HTTPS 443 route still points to Tailread. Then run these commands. They preserve the library.
+
+```sh
+tailscale serve --https=443 off
+launchctl bootout "gui/$(id -u)/net.tailread.hub"
+mv ~/Library/LaunchAgents/net.tailread.hub.plist ~/Library/Application\ Support/Tailread/
+```
+
+## Connect a client
+
+Install the client, then run `tailread setup`. It reads `tailscale status --json`, asks your own online devices over HTTPS whether they run Tailread, and saves the hub you confirm. It skips tagged devices and devices owned by other people. A hub only answers its owner.
+
+| Command | Effect |
+| --- | --- |
+| `tailread setup` | Find the hub and ask before saving |
+| `tailread setup -yes` | Save the hub without asking if there is exactly one |
+| `tailread setup https://your-hub.your-tailnet.ts.net` | Check and save this hub |
+| `tailread setup -show` | Print the current hub and where it is set |
+
+You can also select **Connect a device** at the bottom of the web library and copy the command shown there.
+
+The setting is saved in `~/.config/tailread/client.json` on Linux and `~/Library/Application Support/tailread/client.json` on macOS. On the hub Mac that is the same folder as the library. `TAILREAD_URL` overrides the saved hub.
+
+## Upgrade
+
+Early clients had a built-in hub address. Current clients need `TAILREAD_URL` or a saved hub.
+
+1. Upgrade the hub first with `install-hub.py --install`. Setup cannot recognize a hub that predates `tailread setup`.
+2. On each client, move the old files aside, because the installer does not overwrite files that differ.
+
+   ```sh
+   mv ~/.local/bin/tailread ~/.local/bin/tailread.old
+   for dir in ~/.agents ~/.claude; do
+     file="$dir/skills/tailread/SKILL.md"
+     if [ -e "$file" ]; then mv "$file" "$file.old"; fi
+   done
+   ```
+
+3. Install the new client, then run `tailread setup` and `tailread status`.
+
+A client with `TAILREAD_URL` set keeps working without setup. To move it to the saved setting, run `tailread setup`, then remove `TAILREAD_URL` from your shell profile or agent settings.
+
+## Check a build
+
+```sh
+go test -race ./...
+go vet ./...
+python3 scripts/smoke.py
+```
+
+The smoke test uses temporary storage, temporary settings, and a random loopback port. Add `--online` to fetch a public article from go.dev and a test PDF from W3C. The test simulates Serve identity headers locally. Only a live tailnet check verifies the proxy.

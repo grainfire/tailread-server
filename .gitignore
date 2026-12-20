@@ -1,0 +1,11 @@
+.DS_Store
+*.db
+*.db-shm
+*.db-wal
+/blobs/
+/data/
+/dist/
+/build/
+*.apk
+*.ipa
+.env
