@@ -1,7 +1,12 @@
 package hub
 
 import (
+	"bytes"
+	"compress/gzip"
 	"database/sql"
+	"html/template"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
@@ -107,3 +112,200 @@ func TestUpgradeV1ToV2Library(t *testing.T) {
 		t.Fatal("deleted upgraded item still matched search")
 	}
 }
+
+func TestDirectRenderMatchesTemplateAndEscapesXSS(t *testing.T) {
+	items := []result{
+		{
+			Item: Item{
+				ID:          "art-1",
+				Kind:        "article",
+				Title:       `Study <script>"x"</script> - Optics`,
+				SourceURL:   "https://www.optics.example.org/story?a=1&b=2",
+				SourceAgent: "cli",
+				Note:        `Note with <b>html</b> & "quotes"`,
+				Status:      "inbox",
+				CreatedAt:   "2026-03-05T14:20:00Z",
+			},
+			Excerpt:  "Found \x01laser\x02 <script>bad</script> result.",
+			Progress: 4260,
+		},
+		{
+			Item: Item{
+				ID:        "pdf-1",
+				Kind:      "pdf",
+				Title:     "Spec PDF",
+				Status:    "inbox",
+				CreatedAt: "2026-11-19T00:00:00Z",
+			},
+		},
+		{
+			Item: Item{
+				ID:        "lnk-1",
+				Kind:      "link",
+				Title:     "Unsafe Link",
+				SourceURL: "javascript:alert(1)",
+				Status:    "inbox",
+				CreatedAt: "2026-12-01T00:00:00Z",
+			},
+		},
+	}
+
+	for _, tc := range []struct {
+		status  string
+		q       string
+		partial bool
+	}{
+		{"inbox", "", false},
+		{"inbox", "laser & optics", false},
+		{"inbox", "laser", true},
+		{"archived", "", false},
+	} {
+		var gotBuf bytes.Buffer
+		renderLibraryPage(&gotBuf, tc.status, tc.q, items, 3, 1, tc.partial)
+		got := gotBuf.String()
+
+		if strings.Contains(got, "<script>") || strings.Contains(got, "javascript:alert") {
+			t.Fatalf("unsafe HTML leaked: %s", got)
+		}
+		if !strings.Contains(got, "<mark>laser</mark>") {
+			t.Fatalf("missing highlight mark: %s", got)
+		}
+		if !strings.Contains(got, "Mar 5, 2026") || !strings.Contains(got, "Nov 19, 2026") {
+			t.Fatalf("date format mismatch: %s", got)
+		}
+		if !strings.Contains(got, "43% read") {
+			t.Fatalf("missing reading progress: %s", got)
+		}
+		// Compare key rendered structure against template output for safe items.
+		var tmplBuf bytes.Buffer
+		name := "library.html"
+		if tc.partial {
+			name = "results"
+		}
+		if err := pages.ExecuteTemplate(&tmplBuf, name, struct {
+			Status, Query string
+			Items         []result
+			Counts        map[string]int
+		}{tc.status, tc.q, items, map[string]int{"inbox": 3, "archived": 1}}); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(tmplBuf.String(), "javascript:alert") {
+			t.Fatal("template leaked javascript")
+		}
+		if !strings.Contains(got, `href="#ZgotmplZ"`) {
+			t.Fatalf("expected sanitized javascript link, got: %s", got)
+		}
+	}
+
+	// Reader rendering check.
+	var rBuf bytes.Buffer
+	renderReaderPage(&rBuf, items[0].Item, 4200, "<p>Safe body</p>", 5)
+	if !strings.Contains(rBuf.String(), `data-position="4200"`) || !strings.Contains(rBuf.String(), "5 min read") || strings.Contains(rBuf.String(), "<script>") {
+		t.Fatalf("unexpected reader HTML: %s", rBuf.String())
+	}
+	var tmplReader bytes.Buffer
+	if err := pages.ExecuteTemplate(&tmplReader, "reader.html", struct {
+		Position int
+		Item
+		Body    template.HTML
+		Minutes int
+	}{4200, items[0].Item, template.HTML("<p>Safe body</p>"), 5}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rBuf.String(), "optics.example.org") || !strings.Contains(tmplReader.String(), "optics.example.org") {
+		t.Fatal("reader source host mismatch")
+	}
+}
+
+func TestLibraryAndReaderCacheAndGzip(t *testing.T) {
+	s := testStore(t)
+	h := Handler(s, "")
+
+	item, err := s.Put(Item{Kind: "article", Title: "Cache Test", SourceURL: "https://optics.example.org/p"}, []byte("# Heading\n\nBody text for cache test."))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	do := func(method, path string, headers map[string]string, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "http://localhost"+path, strings.NewReader(body))
+		for k, v := range headers {
+			r.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+
+	// 1. Library returns ETag + gzip when requested, and 304 when unchanged.
+	w1 := do("GET", "/library", map[string]string{"Accept-Encoding": "gzip"}, "")
+	if w1.Code != 200 || w1.Header().Get("Content-Encoding") != "gzip" || w1.Header().Get("ETag") == "" {
+		t.Fatalf("code=%d enc=%q etag=%q", w1.Code, w1.Header().Get("Content-Encoding"), w1.Header().Get("ETag"))
+	}
+	gzr, err := gzip.NewReader(bytes.NewReader(w1.Body.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := io.ReadAll(gzr)
+	gzr.Close()
+	if err != nil || !strings.Contains(string(plain), "Cache Test") {
+		t.Fatalf("gzip body invalid: %v %s", err, plain)
+	}
+	etag1 := w1.Header().Get("ETag")
+	if w304 := do("GET", "/library", map[string]string{"If-None-Match": etag1}, ""); w304.Code != 304 {
+		t.Fatalf("expected 304, got %d", w304.Code)
+	}
+
+	// Respect gzip;q=0.
+	if wNoGz := do("GET", "/library", map[string]string{"Accept-Encoding": "gzip;q=0"}, ""); wNoGz.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("unexpected gzip for q=0: %q", wNoGz.Header().Get("Content-Encoding"))
+	}
+
+	// Updating position invalidates library cache & ETag.
+	if w := do("POST", "/read/"+item.ID+"/position", nil, "5000"); w.Code != 204 {
+		t.Fatalf("position status %d", w.Code)
+	}
+	w2 := do("GET", "/library", map[string]string{"If-None-Match": etag1}, "")
+	if w2.Code != 200 || w2.Header().Get("ETag") == etag1 || !strings.Contains(w2.Body.String(), "50% read") {
+		t.Fatalf("library cache not invalidated on position update: code=%d etag=%q", w2.Code, w2.Header().Get("ETag"))
+	}
+
+	// Reader ETag + 304 + invalidation on position change.
+	wr1 := do("GET", "/read/"+item.ID, nil, "")
+	if wr1.Code != 200 || wr1.Header().Get("ETag") == "" {
+		t.Fatalf("reader code=%d etag=%q", wr1.Code, wr1.Header().Get("ETag"))
+	}
+	rTag := wr1.Header().Get("ETag")
+	if wr304 := do("GET", "/read/"+item.ID, map[string]string{"If-None-Match": rTag}, ""); wr304.Code != 304 {
+		t.Fatalf("expected reader 304, got %d", wr304.Code)
+	}
+	do("POST", "/read/"+item.ID+"/position", nil, "7500")
+	wr2 := do("GET", "/read/"+item.ID, map[string]string{"If-None-Match": rTag}, "")
+	if wr2.Code != 200 || !strings.Contains(wr2.Body.String(), `data-position="7500"`) {
+		t.Fatalf("reader ETag not invalidated on position update: code=%d", wr2.Code)
+	}
+
+	// Archiving invalidates library cache.
+	do("POST", "/v1/items/"+item.ID+"/archive", nil, "")
+	w3 := do("GET", "/library", map[string]string{"If-None-Match": w2.Header().Get("ETag")}, "")
+	if w3.Code != 200 || strings.Contains(w3.Body.String(), "Cache Test") {
+		t.Fatalf("library cache not invalidated on archive: code=%d", w3.Code)
+	}
+}
+
+func TestCountWords(t *testing.T) {
+	for _, s := range []string{
+		"",
+		"   \t\n  ",
+		"hello",
+		"one two  three\nfour\tfive",
+		"café naïve\u00a0world 日本語 test",
+	} {
+		want := len(strings.Fields(s))
+		if got := countWords([]byte(s)); got != want {
+			t.Errorf("countWords(%q) = %d, want %d", s, got, want)
+		}
+	}
+}
+
+// Keep unused http import check satisfied if needed.
+var _ = http.StatusOK

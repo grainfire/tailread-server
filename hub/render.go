@@ -1,0 +1,642 @@
+package hub
+
+import (
+	"bytes"
+	"container/list"
+	"crypto/sha256"
+	"encoding/hex"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+const (
+	htmlCSP = "default-src 'none'; style-src 'self'; img-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+
+	htmlHeadPrefix = `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>`
+	htmlHeadSuffix = ` · Tailread</title>
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180">
+<link rel="stylesheet" href="/style.css"><script src="/ui.js"></script></head>
+<body>
+<svg class="defs" xmlns="http://www.w3.org/2000/svg">
+<symbol id="archive" viewBox="0 0 24 24"><path d="M4 9v11h16V9M3 4h18v5H3zM10 13h4"/></symbol>
+<symbol id="restore" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></symbol>
+<symbol id="out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+</svg>`
+	htmlTheme = `<button class="theme" aria-label="Toggle dark mode" title="Toggle dark mode"><svg viewBox="0 0 24 24"><path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z"/></svg></button>`
+	htmlLogo  = `<a class="logo" href="/library"><svg viewBox="0 0 36 36" aria-hidden="true"><path fill="currentColor" stroke="none" d="M2 6q9 0 14 5v21Q11 27 2 27zm32 0q-9 0-15 5v21q6-5 15-5z"/><path stroke="white" d="M6 12l6 2m-6 4 6 2m12-6 6-2"/></svg>Tailread</a>`
+)
+
+var monthNames = [13]string{
+	"", "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+	"Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+}
+
+var renderBufPool = sync.Pool{
+	New: func() any { return new(bytes.Buffer) },
+}
+
+func getRenderBuf(est int) *bytes.Buffer {
+	buf := renderBufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	if buf.Cap() < est {
+		buf.Grow(est)
+	}
+	return buf
+}
+
+func putRenderBuf(buf *bytes.Buffer) {
+	// Don't retain huge buffers in the pool to keep idle/loaded memory low.
+	if buf.Cap() <= 1<<20 {
+		buf.Reset()
+		renderBufPool.Put(buf)
+	}
+}
+
+// writeEscapedHTML escapes HTML special characters directly into buf without intermediate allocations.
+func writeEscapedHTML(buf *bytes.Buffer, s string) {
+	last := 0
+	for i := range len(s) {
+		var esc string
+		switch s[i] {
+		case '&':
+			esc = "&amp;"
+		case '<':
+			esc = "&lt;"
+		case '>':
+			esc = "&gt;"
+		case '"':
+			esc = "&#34;"
+		case '\'':
+			esc = "&#39;"
+		default:
+			continue
+		}
+		buf.WriteString(s[last:i])
+		buf.WriteString(esc)
+		last = i + 1
+	}
+	buf.WriteString(s[last:])
+}
+
+// writeSafeHref writes an href attribute value safely, matching html/template URL sanitization.
+func writeSafeHref(buf *bytes.Buffer, raw string) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return
+	}
+	// Reject dangerous schemes like javascript:, data:, vbscript:.
+	if colon := strings.IndexByte(trimmed, ':'); colon >= 0 {
+		slash := strings.IndexByte(trimmed, '/')
+		if slash < 0 || colon < slash {
+			scheme := trimmed[:colon]
+			if !strings.EqualFold(scheme, "http") && !strings.EqualFold(scheme, "https") && !strings.EqualFold(scheme, "mailto") {
+				buf.WriteString("#ZgotmplZ")
+				return
+			}
+		}
+	}
+	writeEscapedHTML(buf, raw)
+}
+
+func writeHighlightedHTML(buf *bytes.Buffer, s string) {
+	last := 0
+	for i := range len(s) {
+		var rep string
+		switch s[i] {
+		case 1:
+			rep = "<mark>"
+		case 2:
+			rep = "</mark>"
+		case '&':
+			rep = "&amp;"
+		case '<':
+			rep = "&lt;"
+		case '>':
+			rep = "&gt;"
+		case '"':
+			rep = "&#34;"
+		case '\'':
+			rep = "&#39;"
+		default:
+			continue
+		}
+		buf.WriteString(s[last:i])
+		buf.WriteString(rep)
+		last = i + 1
+	}
+	buf.WriteString(s[last:])
+}
+
+// extractHost returns the hostname from an HTTP/HTTPS URL without allocating a *url.URL in the common case.
+func extractHost(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	var rest string
+	if strings.HasPrefix(raw, "https://") {
+		rest = raw[8:]
+	} else if strings.HasPrefix(raw, "http://") {
+		rest = raw[7:]
+	} else {
+		u, err := url.Parse(raw)
+		if err != nil {
+			return ""
+		}
+		return u.Hostname()
+	}
+	end := len(rest)
+	for i := range len(rest) {
+		switch rest[i] {
+		case '/', '?', '#':
+			end = i
+			goto done
+		case '@', '[':
+			u, err := url.Parse(raw)
+			if err != nil {
+				return ""
+			}
+			return u.Hostname()
+		}
+	}
+done:
+	hostPort := rest[:end]
+	if colon := strings.IndexByte(hostPort, ':'); colon >= 0 {
+		hostPort = hostPort[:colon]
+	}
+	return hostPort
+}
+
+func displaySourceAndTitle(i Item) (source, title string) {
+	host := extractHost(i.SourceURL)
+	if host != "" {
+		source = strings.TrimPrefix(host, "www.")
+		site, _, _ := strings.Cut(source, ".")
+		title = i.Title
+		for _, sep := range []string{" - ", " | ", " – ", " — "} {
+			if pos := strings.LastIndex(i.Title, sep); pos > 0 {
+				tail := i.Title[pos+len(sep):]
+				if hasWordFold(tail, site) {
+					title = i.Title[:pos]
+					break
+				}
+			}
+		}
+		return source, title
+	}
+	if i.SourceAgent != "" {
+		source = i.SourceAgent
+	} else {
+		source = "Tailread"
+	}
+	return source, i.Title
+}
+
+func hasWordFold(s, target string) bool {
+	i := 0
+	for i < len(s) {
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r') {
+			i++
+		}
+		start := i
+		for i < len(s) && s[i] != ' ' && s[i] != '\t' && s[i] != '\n' && s[i] != '\r' {
+			i++
+		}
+		if i > start && strings.EqualFold(s[start:i], target) {
+			return true
+		}
+	}
+	return false
+}
+
+// writeFormattedDate writes "Jan 2, 2006" for an RFC3339 timestamp with zero allocations on the common UTC format.
+func writeFormattedDate(buf *bytes.Buffer, s string) {
+	if len(s) >= 10 && s[4] == '-' && s[7] == '-' && (len(s) == 10 || s[10] == 'T') {
+		y, okY := parseDigits4(s[0:4])
+		m, okM := parseDigits2(s[5:7])
+		d, okD := parseDigits2(s[8:10])
+		if okY && okM && okD && m >= 1 && m <= 12 && d >= 1 && d <= 31 {
+			buf.WriteString(monthNames[m])
+			buf.WriteByte(' ')
+			if d >= 10 {
+				buf.WriteByte(byte('0' + d/10))
+			}
+			buf.WriteByte(byte('0' + d%10))
+			buf.WriteString(", ")
+			var tmp [4]byte
+			tmp[0] = byte('0' + (y/1000)%10)
+			tmp[1] = byte('0' + (y/100)%10)
+			tmp[2] = byte('0' + (y/10)%10)
+			tmp[3] = byte('0' + y%10)
+			buf.Write(tmp[:])
+			return
+		}
+	}
+	t, _ := time.Parse(time.RFC3339, s)
+	buf.WriteString(t.Format("Jan 2, 2006"))
+}
+
+func parseDigits2(s string) (int, bool) {
+	a, b := s[0]-'0', s[1]-'0'
+	if a > 9 || b > 9 {
+		return 0, false
+	}
+	return int(a)*10 + int(b), true
+}
+
+func parseDigits4(s string) (int, bool) {
+	hi, ok1 := parseDigits2(s[0:2])
+	lo, ok2 := parseDigits2(s[2:4])
+	if !ok1 || !ok2 {
+		return 0, false
+	}
+	return hi*100 + lo, true
+}
+
+func writeMoveForm(buf *bytes.Buffer, i Item) {
+	buf.WriteString(`<form method="post" action="/library/`)
+	writeEscapedHTML(buf, i.ID)
+	if i.Status == "inbox" {
+		buf.WriteString(`/archive">` + "\n" + `<button title="Archive" aria-label="Archive `)
+		writeEscapedHTML(buf, i.Title)
+		buf.WriteString(`"><svg><use href="#archive"/></svg><span>Archive</span></button>` + "\n</form>")
+	} else {
+		buf.WriteString(`/restore">` + "\n" + `<button title="Restore to inbox" aria-label="Restore `)
+		writeEscapedHTML(buf, i.Title)
+		buf.WriteString(`"><svg><use href="#restore"/></svg><span>Restore</span></button></form>`)
+	}
+}
+
+func renderLibraryResults(buf *bytes.Buffer, status, q string, items []result, inboxCount, archivedCount int) {
+	var numBuf [20]byte
+	if q != "" {
+		buf.WriteString(`<h1 class="matches" role="status">`)
+		buf.Write(strconv.AppendInt(numBuf[:0], int64(len(items)), 10))
+		if len(items) == 1 {
+			buf.WriteString(" match in ")
+		} else {
+			buf.WriteString(" matches in ")
+		}
+		if status == "inbox" {
+			buf.WriteString("Inbox</h1>")
+		} else {
+			buf.WriteString("Archive</h1>")
+		}
+	} else {
+		buf.WriteString(`<section class="banner"><h1>Reading list</h1></section>`)
+	}
+
+	var escQ string
+	if q != "" {
+		escQ = url.QueryEscape(q)
+	}
+	buf.WriteString(`<nav><a href="/library`)
+	if escQ != "" {
+		buf.WriteString("?q=")
+		buf.WriteString(escQ)
+	}
+	buf.WriteByte('"')
+	if status == "inbox" {
+		buf.WriteString(` aria-current="page"`)
+	}
+	buf.WriteString(">Inbox ")
+	if q == "" {
+		buf.WriteString("<small>")
+		buf.Write(strconv.AppendInt(numBuf[:0], int64(inboxCount), 10))
+		buf.WriteString("</small>")
+	}
+	buf.WriteString("</a>\n<a href=\"/library?view=archived")
+	if escQ != "" {
+		buf.WriteString("&amp;q=")
+		buf.WriteString(escQ)
+	}
+	buf.WriteByte('"')
+	if status == "archived" {
+		buf.WriteString(` aria-current="page"`)
+	}
+	buf.WriteString(">Archive ")
+	if q == "" {
+		buf.WriteString("<small>")
+		buf.Write(strconv.AppendInt(numBuf[:0], int64(archivedCount), 10))
+		buf.WriteString("</small>")
+	}
+	buf.WriteString("</a></nav>\n")
+
+	if len(items) == 0 {
+		buf.WriteString(`<p class="empty" role="status">`)
+		if q != "" {
+			if status == "inbox" {
+				buf.WriteString(`No matches in Inbox. <a href="/library?view=archived&amp;q=`)
+				buf.WriteString(escQ)
+				buf.WriteString(`">Search Archive</a>`)
+			} else {
+				buf.WriteString(`No matches in Archive. <a href="/library?q=`)
+				buf.WriteString(escQ)
+				buf.WriteString(`">Search Inbox</a>`)
+			}
+		} else if status == "inbox" {
+			buf.WriteString(`Your inbox is empty. Save a URL, text, or PDF with <code>tailread add</code>.`)
+		} else {
+			buf.WriteString(`No archived items yet.`)
+		}
+		buf.WriteString("</p>\n")
+		return
+	}
+
+	for idx := range items {
+		it := &items[idx]
+		source, title := displaySourceAndTitle(it.Item)
+		buf.WriteString("<article>\n<div class=\"entry\">\n<div class=\"byline\"><strong>")
+		writeEscapedHTML(buf, source)
+		buf.WriteString("</strong><time>")
+		writeFormattedDate(buf, it.CreatedAt)
+		buf.WriteString("</time>")
+		if it.Progress != 0 {
+			buf.WriteString("<span>")
+			buf.Write(strconv.AppendInt(numBuf[:0], int64((it.Progress+50)/100), 10))
+			buf.WriteString("% read</span>")
+		}
+		switch it.Kind {
+		case "pdf":
+			buf.WriteString("PDF")
+		case "link":
+			buf.WriteString("Link only")
+		}
+		buf.WriteString("</div>\n<h2><a href=\"")
+		switch it.Kind {
+		case "article":
+			buf.WriteString("/read/")
+			writeEscapedHTML(buf, it.ID)
+		case "pdf":
+			buf.WriteString("/v1/items/")
+			writeEscapedHTML(buf, it.ID)
+			buf.WriteString("/body")
+		default:
+			writeSafeHref(buf, it.SourceURL)
+		}
+		buf.WriteString(`">`)
+		writeEscapedHTML(buf, title)
+		if it.Kind == "link" {
+			buf.WriteString(` <svg><use href="#out"/></svg>`)
+		}
+		buf.WriteString("</a></h2>\n")
+		if it.Note != "" {
+			buf.WriteString("<p>")
+			writeEscapedHTML(buf, it.Note)
+			buf.WriteString("</p>")
+		}
+		if it.Excerpt != "" {
+			buf.WriteString(`<p class="excerpt">`)
+			writeHighlightedHTML(buf, it.Excerpt)
+			buf.WriteString("</p>")
+		}
+		buf.WriteString("\n</div>")
+		writeMoveForm(buf, it.Item)
+		buf.WriteString("\n</article>\n")
+	}
+}
+
+func renderLibraryPage(buf *bytes.Buffer, status, q string, items []result, inboxCount, archivedCount int, partial bool) {
+	if partial {
+		renderLibraryResults(buf, status, q, items, inboxCount, archivedCount)
+		return
+	}
+	buf.WriteString(htmlHeadPrefix)
+	buf.WriteString("Library")
+	buf.WriteString(htmlHeadSuffix)
+	buf.WriteString("\n<header><div class=\"bar\">")
+	buf.WriteString(htmlLogo)
+	buf.WriteString("\n<form role=\"search\">")
+	if status == "archived" {
+		buf.WriteString(`<input type="hidden" name="view" value="archived">`)
+	}
+	buf.WriteString(`<label><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input aria-label="Search this list" type="search" name="q" maxlength="240" value="`)
+	writeEscapedHTML(buf, q)
+	buf.WriteString(`" placeholder="Search"></label></form>`)
+	buf.WriteString(htmlTheme)
+	buf.WriteString("</div></header>\n<main class=\"list\">\n<div id=\"results\">")
+	renderLibraryResults(buf, status, q, items, inboxCount, archivedCount)
+	buf.WriteString("</div>\n<footer><a class=\"connect-link\" href=\"/connect\">Connect a device</a></footer></main></body></html>")
+}
+
+func renderReaderPage(buf *bytes.Buffer, i Item, position int, bodyHTML string, minutes int) {
+	var numBuf [20]byte
+	source, title := displaySourceAndTitle(i)
+	buf.WriteString(htmlHeadPrefix)
+	writeEscapedHTML(buf, i.Title)
+	buf.WriteString(htmlHeadSuffix)
+	buf.WriteString("\n<header class=\"tools\"><div class=\"bar\">\n<a href=\"/library")
+	if i.Status == "archived" {
+		buf.WriteString("?view=archived")
+	}
+	buf.WriteString(`"><svg viewBox="0 0 24 24"><path d="M21 12H3m8-8-8 8 8 8"/></svg>`)
+	if i.Status == "archived" {
+		buf.WriteString("Archive")
+	} else {
+		buf.WriteString("Inbox")
+	}
+	buf.WriteString("</a>\n<button id=\"size\" aria-label=\"Change text size\" title=\"Change text size\">Aa</button>\n")
+	buf.WriteString(htmlTheme)
+	writeMoveForm(buf, i)
+	buf.WriteString("</div><progress max=\"100\" value=\"0\" aria-label=\"Reading progress\"></progress></header>\n<main class=\"reader\" data-position=\"")
+	buf.Write(strconv.AppendInt(numBuf[:0], int64(position), 10))
+	buf.WriteString("\">\n<div class=\"byline\">")
+	if i.SourceURL != "" {
+		buf.WriteString(`<a href="`)
+		writeSafeHref(buf, i.SourceURL)
+		buf.WriteString(`" target="_blank" rel="noopener">`)
+		writeEscapedHTML(buf, source)
+		buf.WriteString(` <svg><use href="#out"/></svg></a>`)
+	} else {
+		buf.WriteString("<strong>")
+		writeEscapedHTML(buf, source)
+		buf.WriteString("</strong>")
+	}
+	buf.Write(strconv.AppendInt(numBuf[:0], int64(minutes), 10))
+	buf.WriteString(" min read</div>\n<h1>")
+	writeEscapedHTML(buf, title)
+	buf.WriteString("</h1>\n<div class=\"prose\">")
+	buf.WriteString(bodyHTML)
+	buf.WriteString("</div>\n<footer>")
+	writeMoveForm(buf, i)
+	buf.WriteString("</footer>\n</main>\n<dialog id=\"viewer\" aria-label=\"Enlarged figure\">\n<div class=\"controls\"><button id=\"zoom\" type=\"button\">Zoom in</button><button id=\"dismiss\" type=\"button\" autofocus>Close</button></div>\n<div class=\"canvas\" tabindex=\"0\"><img alt=\"\"></div>\n<p id=\"caption\"></p>\n</dialog></body></html>")
+}
+
+// countWords counts whitespace-delimited words in data without allocating.
+func countWords(data []byte) int {
+	n := 0
+	inWord := false
+	for i := 0; i < len(data); {
+		b := data[i]
+		if b < utf8.RuneSelf {
+			isSpace := b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\v' || b == '\f'
+			if isSpace {
+				inWord = false
+			} else if !inWord {
+				inWord = true
+				n++
+			}
+			i++
+			continue
+		}
+		r, sz := utf8.DecodeRune(data[i:])
+		if unicode.IsSpace(r) {
+			inWord = false
+		} else if !inWord {
+			inWord = true
+			n++
+		}
+		i += sz
+	}
+	return n
+}
+
+// readerETag builds a strong ETag for a rendered reader page without touching disk.
+func readerETag(i Item, position int) string {
+	h := sha256.New()
+	h.Write([]byte(i.BodySHA256))
+	h.Write([]byte{0})
+	h.Write([]byte(i.Status))
+	h.Write([]byte{0})
+	var numBuf [20]byte
+	h.Write(strconv.AppendInt(numBuf[:0], int64(position), 10))
+	h.Write([]byte{0})
+	h.Write([]byte(i.Title))
+	h.Write([]byte{0})
+	h.Write([]byte(i.SourceURL))
+	h.Write([]byte{0})
+	h.Write([]byte(i.SourceAgent))
+	sum := h.Sum(nil)
+	var out [2 + 32]byte
+	out[0] = '"'
+	hex.Encode(out[1:33], sum[:16])
+	out[33] = '"'
+	return string(out[:])
+}
+
+// Bounded LRU cache for rendered article HTML (immutable per body_sha256 + webArticle).
+type renderKey struct {
+	digest     string
+	webArticle bool
+}
+
+type renderedArticle struct {
+	key     renderKey
+	html    string
+	minutes int
+	size    int
+}
+
+type renderCache struct {
+	mu       sync.Mutex
+	maxBytes int
+	maxItems int
+	bytes    int
+	ll       *list.List
+	entries  map[renderKey]*list.Element
+}
+
+func newRenderCache(maxItems, maxBytes int) *renderCache {
+	return &renderCache{
+		maxBytes: maxBytes,
+		maxItems: maxItems,
+		ll:       list.New(),
+		entries:  make(map[renderKey]*list.Element),
+	}
+}
+
+func (c *renderCache) get(k renderKey) (string, int, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.entries[k]; ok {
+		c.ll.MoveToFront(el)
+		ent := el.Value.(*renderedArticle)
+		return ent.html, ent.minutes, true
+	}
+	return "", 0, false
+}
+
+func (c *renderCache) put(k renderKey, html string, minutes int) {
+	size := len(html) + len(k.digest) + 64
+	if size > c.maxBytes/2 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.entries[k]; ok {
+		c.ll.MoveToFront(el)
+		return
+	}
+	for (c.bytes+size > c.maxBytes || c.ll.Len() >= c.maxItems) && c.ll.Len() > 0 {
+		back := c.ll.Back()
+		c.ll.Remove(back)
+		old := back.Value.(*renderedArticle)
+		delete(c.entries, old.key)
+		c.bytes -= old.size
+	}
+	ent := &renderedArticle{key: k, html: html, minutes: minutes, size: size}
+	c.entries[k] = c.ll.PushFront(ent)
+	c.bytes += size
+}
+
+// Library page cache keyed by (status, partial), invalidated by (itemsVer, posVer).
+type libCacheKey struct {
+	status  string
+	partial bool
+}
+
+type libCacheEntry struct {
+	itemsVer uint64
+	posVer   uint64
+	raw      []byte
+	gzip     []byte
+	etag     string
+}
+
+type libraryCache struct {
+	mu      sync.RWMutex
+	entries map[libCacheKey]*libCacheEntry
+}
+
+func newLibraryCache() *libraryCache {
+	return &libraryCache{entries: make(map[libCacheKey]*libCacheEntry, 4)}
+}
+
+func (c *libraryCache) get(k libCacheKey, itemsVer, posVer uint64) *libCacheEntry {
+	c.mu.RLock()
+	ent := c.entries[k]
+	c.mu.RUnlock()
+	if ent != nil && ent.itemsVer == itemsVer && ent.posVer == posVer {
+		return ent
+	}
+	return nil
+}
+
+func (c *libraryCache) set(k libCacheKey, ent *libCacheEntry) {
+	c.mu.Lock()
+	// Clear stale entries from older versions to avoid retaining multiple multi-MB pages.
+	for ek, ev := range c.entries {
+		if ev.itemsVer != ent.itemsVer || ev.posVer != ent.posVer {
+			delete(c.entries, ek)
+		}
+	}
+	// Cap total cached raw bytes to ~4 MiB by evicting other slots if large.
+	if len(ent.raw) > 512*1024 {
+		for ek := range c.entries {
+			if ek != k {
+				delete(c.entries, ek)
+			}
+		}
+	}
+	c.entries[k] = ent
+	c.mu.Unlock()
+}

@@ -26,6 +26,9 @@ type Store struct {
 
 	itemsVer atomic.Uint64
 	posVer   atomic.Uint64
+
+	rendered *renderCache
+	libCache *libraryCache
 }
 
 type storeStmts struct {
@@ -81,7 +84,12 @@ func Open(dir string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	s := &Store{db: db, blobs: blobs}
+	s := &Store{
+		db:       db,
+		blobs:    blobs,
+		rendered: newRenderCache(64, 4<<20),
+		libCache: newLibraryCache(),
+	}
 	if err := s.initLibrary(); err != nil {
 		db.Close()
 		return nil, err

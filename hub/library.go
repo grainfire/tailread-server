@@ -2,7 +2,9 @@ package hub
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"golang.org/x/net/html"
 	"html/template"
 	"net/http"
@@ -74,38 +76,88 @@ func (s *Store) library(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "search too long")
 		return
 	}
-	items, err := s.results(r.Context(), status, q)
-	if failed(w, err) {
-		return
-	}
-	counts := map[string]int{}
+	partial := r.URL.Query().Get("partial") == "1"
+
 	if q == "" {
+		itemsVer := s.itemsVer.Load()
+		posVer := s.posVer.Load()
+		key := libCacheKey{status: status, partial: partial}
+		if ent := s.libCache.get(key, itemsVer, posVer); ent != nil {
+			var gz []byte
+			if len(ent.raw) >= 512 && acceptsGzip(r) {
+				s.libCache.mu.Lock()
+				if ent.gzip == nil {
+					ent.gzip = compressGzip(ent.raw)
+				}
+				gz = ent.gzip
+				s.libCache.mu.Unlock()
+			}
+			serveHTMLBytes(w, r, ent.raw, gz, ent.etag)
+			return
+		}
+		items, err := s.results(r.Context(), status, "")
+		if failed(w, err) {
+			return
+		}
+		inboxCount, archivedCount := 0, 0
 		rows, err := s.stmts.statusCounts.QueryContext(r.Context())
 		if failed(w, err) {
 			return
 		}
-		defer rows.Close()
 		for rows.Next() {
 			var k string
 			var n int
-			if failed(w, rows.Scan(&k, &n)) {
+			if err := rows.Scan(&k, &n); err != nil {
+				rows.Close()
+				failed(w, err)
 				return
 			}
-			counts[k] = n
+			switch k {
+			case "inbox":
+				inboxCount = n
+			case "archived":
+				archivedCount = n
+			}
 		}
-		if failed(w, rows.Err()) {
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			failed(w, err)
 			return
 		}
+		rows.Close()
+
+		est := 2048 + len(items)*480
+		buf := bytes.NewBuffer(make([]byte, 0, est))
+		renderLibraryPage(buf, status, "", items, inboxCount, archivedCount, partial)
+		raw := buf.Bytes()
+		sum := sha256.Sum256(raw)
+		etag := `"` + hex.EncodeToString(sum[:16]) + `"`
+		ent := &libCacheEntry{
+			itemsVer: itemsVer,
+			posVer:   posVer,
+			raw:      raw,
+			etag:     etag,
+		}
+		if len(raw) >= 512 && acceptsGzip(r) {
+			ent.gzip = compressGzip(raw)
+		}
+		// Only cache if no concurrent write happened during build.
+		if s.itemsVer.Load() == itemsVer && s.posVer.Load() == posVer {
+			s.libCache.set(key, ent)
+		}
+		serveHTMLBytes(w, r, ent.raw, ent.gzip, ent.etag)
+		return
 	}
-	name := "library.html"
-	if r.URL.Query().Get("partial") == "1" {
-		name = "results"
+
+	items, err := s.results(r.Context(), status, q)
+	if failed(w, err) {
+		return
 	}
-	page(w, name, struct {
-		Status, Query string
-		Items         []result
-		Counts        map[string]int
-	}{status, q, items, counts})
+	est := 2048 + len(items)*560
+	buf := getRenderBuf(est)
+	defer putRenderBuf(buf)
+	renderLibraryPage(buf, status, q, items, 0, 0, partial)
+	serveHTMLBytes(w, r, buf.Bytes(), nil, "")
 }
 
 var markdown = goldmark.New(goldmark.WithExtensions(extension.Table, extension.Strikethrough), goldmark.WithRendererOptions(renderer.WithNodeRenderers(util.Prioritized(scientificTags{}, 100))))
@@ -126,6 +178,7 @@ func renderText(data []byte, webArticle bool) (template.HTML, error) {
 	}
 
 	var buf bytes.Buffer
+	buf.Grow(len(data)*5/4 + 256)
 	if err := markdown.Convert(data, &buf); err != nil {
 		return "", err
 	}
@@ -141,24 +194,38 @@ func (s *Store) reader(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "article unavailable")
 		return
 	}
-	path, err := s.blobPath(i.BodySHA256)
-	if failed(w, err) {
+	etag := readerETag(i, position)
+	if matchETag(r.Header.Get("If-None-Match"), etag) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Security-Policy", htmlCSP)
+		w.Header().Set("ETag", etag)
+		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	data, err := os.ReadFile(path)
-	if failed(w, err) {
-		return
+	webArticle := i.SourceURL != ""
+	rk := renderKey{digest: i.BodySHA256, webArticle: webArticle}
+	bodyHTML, minutes, ok := s.rendered.get(rk)
+	if !ok {
+		path, err := s.blobPath(i.BodySHA256)
+		if failed(w, err) {
+			return
+		}
+		data, err := os.ReadFile(path)
+		if failed(w, err) {
+			return
+		}
+		rendered, err := renderText(data, webArticle)
+		if failed(w, err) {
+			return
+		}
+		bodyHTML = string(rendered)
+		minutes = max(1, (countWords(data)+219)/220)
+		s.rendered.put(rk, bodyHTML, minutes)
 	}
-	body, err := renderText(data, i.SourceURL != "")
-	if failed(w, err) {
-		return
-	}
-	page(w, "reader.html", struct {
-		Position int
-		Item
-		Body    template.HTML
-		Minutes int
-	}{position, i, body, max(1, (len(strings.Fields(string(data)))+219)/220)})
+	buf := getRenderBuf(len(bodyHTML) + 2048)
+	defer putRenderBuf(buf)
+	renderReaderPage(buf, i, position, bodyHTML, minutes)
+	serveHTMLBytes(w, r, buf.Bytes(), nil, etag)
 }
 
 func (s *Store) move(w http.ResponseWriter, r *http.Request) {

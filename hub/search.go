@@ -235,6 +235,7 @@ func (s *Store) results(ctx context.Context, status, q string) ([]result, error)
 	}
 	defer rows.Close()
 	var out []result
+	var cleanBuf, hlBuf strings.Builder
 	for rows.Next() {
 		var x result
 		var body string
@@ -243,7 +244,7 @@ func (s *Store) results(ctx context.Context, status, q string) ([]result, error)
 			return nil, err
 		}
 		if body != "" {
-			x.Excerpt = extractExcerpt(body, lowerTerms, allASCII)
+			x.Excerpt = extractExcerptBuf(body, lowerTerms, allASCII, &cleanBuf, &hlBuf)
 		}
 		out = append(out, x)
 	}
@@ -369,6 +370,11 @@ func findTermPrefix(s, lowerTerm string, asciiTerm bool) int {
 
 // extractExcerpt locates the matching passage in body and highlights matching prefixes.
 func extractExcerpt(body string, lowerTerms []string, allASCII bool) string {
+	var cleanBuf, hlBuf strings.Builder
+	return extractExcerptBuf(body, lowerTerms, allASCII, &cleanBuf, &hlBuf)
+}
+
+func extractExcerptBuf(body string, lowerTerms []string, allASCII bool, cleanBuf, hlBuf *strings.Builder) string {
 	pos := -1
 	for _, t := range lowerTerms {
 		if p := findTermPrefix(body, t, allASCII); p >= 0 {
@@ -382,7 +388,6 @@ func extractExcerpt(body string, lowerTerms []string, allASCII bool) string {
 
 	// Narrow to the containing paragraph around pos (bounded to ~360 bytes each way).
 	winStart := max(0, pos-360)
-	// Align winStart to UTF-8 rune boundary.
 	for winStart > 0 && winStart < len(body) && !utf8.RuneStart(body[winStart]) {
 		winStart++
 	}
@@ -391,7 +396,6 @@ func extractExcerpt(body string, lowerTerms []string, allASCII bool) string {
 		winEnd++
 	}
 
-	// Trim to paragraph break before and after pos.
 	paraStart := winStart
 	if idx := lastParagraphBreak(body[winStart:pos]); idx >= 0 {
 		paraStart = winStart + idx
@@ -403,48 +407,53 @@ func extractExcerpt(body string, lowerTerms []string, allASCII bool) string {
 	para := body[paraStart:paraEnd]
 	relPos := pos - paraStart
 
-	// Trim to sentence boundaries around relPos.
 	sentStart, sentEnd := sentenceBounds(para, relPos, relPos+len(lowerTerms[0]))
 	slice := para[sentStart:sentEnd]
 
-	// Strip preview markdown markup and highlight matching word prefixes in one pass.
-	cleaned := cleanPreviewMarkup(slice)
-	return highlightTermsInSnippet(cleaned, lowerTerms, allASCII)
+	cleanPreviewMarkupBuf(cleanBuf, slice)
+	return highlightTermsInSnippetBuf(hlBuf, cleanBuf.String(), lowerTerms, allASCII)
 }
 
 func lastParagraphBreak(s string) int {
-	// Look for \n[ \t]*\n going backwards.
-	for i := len(s) - 1; i >= 1; i-- {
-		if s[i] == '\n' {
-			j := i - 1
-			if j >= 0 && s[j] == '\r' {
-				j--
-			}
-			for j >= 0 && (s[j] == ' ' || s[j] == '\t') {
-				j--
-			}
-			if j >= 0 && s[j] == '\n' {
-				return i + 1
-			}
+	for end := len(s); end > 1; {
+		i := strings.LastIndexByte(s[:end], '\n')
+		if i <= 0 {
+			return -1
 		}
+		j := i - 1
+		if j >= 0 && s[j] == '\r' {
+			j--
+		}
+		for j >= 0 && (s[j] == ' ' || s[j] == '\t') {
+			j--
+		}
+		if j >= 0 && s[j] == '\n' {
+			return i + 1
+		}
+		end = i
 	}
 	return -1
 }
 
 func firstParagraphBreak(s string) int {
-	for i := 0; i < len(s)-1; i++ {
-		if s[i] == '\n' {
-			j := i + 1
-			for j < len(s) && (s[j] == ' ' || s[j] == '\t') {
-				j++
-			}
-			if j < len(s) && s[j] == '\r' {
-				j++
-			}
-			if j < len(s) && s[j] == '\n' {
-				return i
-			}
+	off := 0
+	for off < len(s)-1 {
+		idx := strings.IndexByte(s[off:], '\n')
+		if idx < 0 {
+			return -1
 		}
+		i := off + idx
+		j := i + 1
+		for j < len(s) && (s[j] == ' ' || s[j] == '\t') {
+			j++
+		}
+		if j < len(s) && s[j] == '\r' {
+			j++
+		}
+		if j < len(s) && s[j] == '\n' {
+			return i
+		}
+		off = i + 1
 	}
 	return -1
 }
@@ -456,6 +465,28 @@ func isSentenceStop(r rune) bool {
 func sentenceBounds(s string, first, last int) (int, int) {
 	start, end := 0, len(s)
 	for i := 0; i < len(s); {
+		b := s[i]
+		if b < utf8.RuneSelf {
+			if b == '.' || b == '!' || b == '?' {
+				j := i + 1
+				for j < len(s) && (s[j] == ' ' || s[j] == '\t' || s[j] == '\n') {
+					j++
+				}
+				if j > i+1 {
+					if j <= first {
+						start = j
+					}
+					if i > last {
+						end = j
+						break
+					}
+					i = j
+					continue
+				}
+			}
+			i++
+			continue
+		}
 		r, sz := utf8.DecodeRuneInString(s[i:])
 		if isSentenceStop(r) {
 			j := i + sz
@@ -483,9 +514,17 @@ func sentenceBounds(s string, first, last int) (int, int) {
 // cleanPreviewMarkup strips markdown links, figure refs, <sup>/<sub>, backticks, **, and escapes,
 // and collapses runs of whitespace into single spaces.
 func cleanPreviewMarkup(s string) string {
-	s = strings.TrimLeft(s, "# \n\r\t")
 	var out strings.Builder
-	out.Grow(len(s))
+	cleanPreviewMarkupBuf(&out, s)
+	return out.String()
+}
+
+func cleanPreviewMarkupBuf(out *strings.Builder, s string) {
+	out.Reset()
+	s = strings.TrimLeft(s, "# \n\r\t")
+	if out.Cap() < len(s) {
+		out.Grow(len(s))
+	}
 	inSpace := false
 	writeByte := func(b byte) {
 		if b == ' ' || b == '\t' || b == '\n' || b == '\r' {
@@ -534,7 +573,6 @@ func cleanPreviewMarkup(s string) string {
 			writeByte(b)
 			i++
 		case '[':
-			// Check for [label](<http...>)
 			if closeBracket := strings.IndexByte(s[i+1:], ']'); closeBracket >= 0 {
 				label := s[i+1 : i+1+closeBracket]
 				if !strings.ContainsAny(label, "[]") {
@@ -566,7 +604,6 @@ func cleanPreviewMarkup(s string) string {
 			i++
 		}
 	}
-	return out.String()
 }
 
 func skipSupSub(s string) int {
@@ -609,18 +646,29 @@ func matchPreviewFigureTarget(s string) int {
 	return total
 }
 
-func highlightTermsInSnippet(s string, lowerTerms []string, allASCII bool) string {
-	var out strings.Builder
-	out.Grow(len(s) + 16)
+func highlightTermsInSnippetBuf(out *strings.Builder, s string, lowerTerms []string, allASCII bool) string {
+	out.Reset()
+	if out.Cap() < len(s)+16 {
+		out.Grow(len(s) + 16)
+	}
 	matched := false
 	wordCount := 0
 	i := 0
 	for i < len(s) {
-		r, sz := utf8.DecodeRuneInString(s[i:])
-		if !isWordRune(r) {
-			out.WriteString(s[i : i+sz])
-			i += sz
-			continue
+		b := s[i]
+		if b < utf8.RuneSelf {
+			if !isASCIIWordByte(b) {
+				out.WriteByte(b)
+				i++
+				continue
+			}
+		} else {
+			r, sz := utf8.DecodeRuneInString(s[i:])
+			if !isWordRune(r) {
+				out.WriteString(s[i : i+sz])
+				i += sz
+				continue
+			}
 		}
 		wordCount++
 		if wordCount > 40 {
@@ -628,13 +676,20 @@ func highlightTermsInSnippet(s string, lowerTerms []string, allASCII bool) strin
 			break
 		}
 		start := i
-		i += sz
 		for i < len(s) {
-			r2, sz2 := utf8.DecodeRuneInString(s[i:])
-			if !isWordRune(r2) {
-				break
+			b2 := s[i]
+			if b2 < utf8.RuneSelf {
+				if !isASCIIWordByte(b2) {
+					break
+				}
+				i++
+			} else {
+				r2, sz2 := utf8.DecodeRuneInString(s[i:])
+				if !isWordRune(r2) {
+					break
+				}
+				i += sz2
 			}
-			i += sz2
 		}
 		word := s[start:i]
 		hit := false
