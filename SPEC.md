@@ -29,9 +29,10 @@
 
 ### Wire format
 
-- Send JSON with exactly one of `url` or `text` (including Markdown), or send a multipart PDF in `file`. Optional fields are `title`, `source_agent`, `note`, and `request_id`. Each metadata field accepts up to 8192 bytes. The body limit is 32 MiB and the encoded request limit is 33 MiB.
+- Send JSON with exactly one of `url` or `text` (including Markdown), or send a multipart PDF in `file`. JSON with `url` may also carry `html`, the page as the client already loaded it. Optional fields are `title`, `source_agent`, `note`, and `request_id`. Each metadata field accepts up to 8192 bytes. The body limit is 32 MiB and the encoded request limit is 33 MiB.
 - The first successful save for a key wins. If both key forms appear, they must match. Replays return the current item, including a deletion tombstone.
 - The hub fetches public HTTP and HTTPS URLs with a 15-second timeout and up to five redirects. HTML over 4 MiB, failed requests, and suspected paywalls can produce a link. Paywall detection is heuristic. Private destinations and oversized responses return 422.
+- With `html`, the hub extracts the article from the submitted markup and never requests `url`. It treats the markup as untrusted and applies the same cleanup, paywall heuristic, figure limits, and public-address checks as a fetched page. `html` over 4 MiB returns 413. `html` without `url`, or with `text`, returns 400. A page without a readable article becomes a link.
 - Successful writes return an item with HTTP 200. Missing optional fields are omitted. The manifest is a JSON array in reverse insertion order. Send its quoted ETag in `If-None-Match` for a 304 when unchanged.
 - Bodies use `text/plain; charset=utf-8` or `application/pdf`. A deleted or link-only body returns 404.
 - Archive accepts an empty POST or `{"archived":true}`. Send `{"archived":false}` to restore the inbox status. A late archive or restore returns the deleted item unchanged.

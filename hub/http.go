@@ -163,6 +163,7 @@ func (s *Store) mutate(w http.ResponseWriter, r *http.Request) {
 type submission struct {
 	URL         string `json:"url"`
 	Text        string `json:"text"`
+	HTML        string `json:"html"`
 	Title       string `json:"title"`
 	SourceAgent string `json:"source_agent"`
 	Note        string `json:"note"`
@@ -181,7 +182,16 @@ func (s *Store) ingest(w http.ResponseWriter, r *http.Request) {
 			badInput(w, err)
 			return
 		}
-		if (in.URL == "") == (strings.TrimSpace(in.Text) == "") {
+		if in.HTML != "" {
+			if in.URL == "" || in.Text != "" {
+				fail(w, 400, "provide html with its url and without text")
+				return
+			}
+			if len(in.HTML) > maxHTML {
+				fail(w, 413, "page HTML exceeds 4 MiB")
+				return
+			}
+		} else if (in.URL == "") == (strings.TrimSpace(in.Text) == "") {
 			fail(w, 400, "provide either url or text")
 			return
 		}
@@ -247,7 +257,11 @@ func (s *Store) ingest(w http.ResponseWriter, r *http.Request) {
 	item := Item{Kind: "article"}
 	if in.URL != "" {
 		var err error
-		item, data, err = images.fetch(r.Context(), in.URL)
+		if in.HTML != "" {
+			item, data, err = images.submitted(r.Context(), in.URL, in.HTML)
+		} else {
+			item, data, err = images.fetch(r.Context(), in.URL)
+		}
 		if err != nil {
 			fail(w, 422, err.Error())
 			return

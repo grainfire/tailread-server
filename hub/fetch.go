@@ -21,6 +21,11 @@ import (
 
 var errDestination = errors.New("URL must point to a public HTTP or HTTPS destination")
 
+var errTooLarge = errors.New("remote body exceeds size limit")
+
+// maxHTML bounds the markup handed to Readability.
+const maxHTML = 4 << 20
+
 var globalIPv6 = netip.MustParsePrefix("2000::/3")
 
 var specialNetworks = []netip.Prefix{
@@ -108,13 +113,12 @@ func (images figures) parse(link Item, res *http.Response) (Item, []byte, error)
 	if res.StatusCode != http.StatusOK {
 		return link, nil, nil
 	}
-	tooLarge := errors.New("remote body exceeds size limit")
 	if res.ContentLength > MaxBody {
-		return Item{}, nil, tooLarge
+		return Item{}, nil, errTooLarge
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, MaxBody+1))
 	if len(data) > MaxBody {
-		return Item{}, nil, tooLarge
+		return Item{}, nil, errTooLarge
 	}
 	if err != nil || len(data) == 0 {
 		return link, nil, nil
@@ -134,39 +138,72 @@ func (images figures) parse(link Item, res *http.Response) (Item, []byte, error)
 			return link, nil, nil
 		}
 	case "text/html", "application/xhtml+xml":
-		if len(data) > 4<<20 {
+		if len(data) > maxHTML {
 			return link, nil, nil
 		}
-		parser := readability.NewParser()
-		parser.MaxElemsToParse = 50000
-		article, err := parser.Parse(bytes.NewReader(data), res.Request.URL)
-		if err != nil || article.Node == nil {
+		page, err := newParser().Parse(bytes.NewReader(data), res.Request.URL)
+		if err != nil {
 			return link, nil, nil
 		}
-		if article.Title != "" {
-			link.Title = article.Title
-			item.Title = article.Title
-		}
-		text := articleText(article.Node)
-		lower := strings.ToLower(text)
-		if len(text) < 80 ||
-			strings.Contains(lower, "subscribe to continue reading") ||
-			strings.Contains(lower, "sign in to continue reading") ||
-			strings.Contains(lower, "verify you are human") {
-			return link, nil, nil
-		}
-		ctx, cancel := context.WithTimeout(res.Request.Context(), 12*time.Second)
-		defer cancel()
-		images.capture(ctx, article.Node, res.Request.URL)
-		data = []byte(articleMarkdown(article.Node, res.Request.URL))
-		if len(data) > MaxBody {
-			return Item{}, nil, tooLarge
-		}
+		return images.article(res.Request.Context(), link, res.Request.URL, page)
 	default:
 		return link, nil, nil
 	}
 	item.Kind = "article"
 	return item, data, nil
+}
+
+// submitted cleans HTML captured by a client. The hub never requests rawURL.
+// Figures named by the HTML go through the same public-address checks as fetched pages.
+func (images figures) submitted(ctx context.Context, rawURL, markup string) (Item, []byte, error) {
+	source, err := url.Parse(rawURL)
+	if err != nil || checkURL(source) != nil {
+		return Item{}, nil, errDestination
+	}
+	link := Item{Kind: "link", Title: rawURL, SourceURL: rawURL}
+	// JSON is already UTF-8, so skip the charset detection that Parse applies to raw bytes.
+	doc, err := html.Parse(strings.NewReader(markup))
+	if err != nil {
+		return link, nil, nil
+	}
+	page, err := newParser().ParseDocument(doc, source)
+	if err != nil {
+		return link, nil, nil
+	}
+	return images.article(ctx, link, source, page)
+}
+
+func newParser() *readability.Parser {
+	parser := readability.NewParser()
+	parser.MaxElemsToParse = 50000
+	return &parser
+}
+
+// article saves the extracted text and figures, or returns link if there is no readable article.
+func (images figures) article(ctx context.Context, link Item, base *url.URL, page readability.Article) (Item, []byte, error) {
+	if page.Node == nil {
+		return link, nil, nil
+	}
+	if page.Title != "" {
+		link.Title = page.Title
+	}
+	text := articleText(page.Node)
+	lower := strings.ToLower(text)
+	if len(text) < 80 ||
+		strings.Contains(lower, "subscribe to continue reading") ||
+		strings.Contains(lower, "sign in to continue reading") ||
+		strings.Contains(lower, "verify you are human") {
+		return link, nil, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	images.capture(ctx, page.Node, base)
+	data := []byte(articleMarkdown(page.Node, base))
+	if len(data) > MaxBody {
+		return Item{}, nil, errTooLarge
+	}
+	link.Kind = "article"
+	return link, data, nil
 }
 
 func articleText(node *html.Node) string { return articleMarkdown(node, nil) }
