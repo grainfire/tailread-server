@@ -22,6 +22,14 @@
 
 Tailread runs on a computer you own. Agents and scripts save links, notes, and PDFs with one command, and you read them in a browser on any of your devices.
 
+## Small by design
+
+Tailread is one small Go program that builds on the Tailscale network you already have.
+
+- **Light enough to forget.** The hub is a single 16 MB program. Idle on an Apple silicon Mac mini with a small library, it used about 15 MB of memory and almost no processor time.
+- **Nothing extra to run.** Articles, search, and the web reader are all in that one program. There is no Docker, separate database server, or cloud account to manage.
+- **Tailscale does the networking.** It already provides secure access, HTTPS, and your identity, so Tailread adds no passwords, public ports, or second login.
+
 ## Features
 
 - **Save from anywhere.** Send a URL, Markdown, plain text, or a PDF from the command line.
