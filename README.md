@@ -101,6 +101,10 @@ Or ask an agent with the skill installed: "Save this to my reading list."
 
 Pages that block access or need a subscription may be saved as a link only. The [hub guide](docs/hub.md) lists size limits and other details.
 
+### Chrome extension
+
+Save the page you are reading, including articles you are signed in to. See [the extension guide](extension/README.md) to load it in Chrome and connect it to your hub.
+
 ## Configuration
 
 `tailread setup` is the only step most people need.

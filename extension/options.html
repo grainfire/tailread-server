@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Tailread settings</title>
+    <link rel="stylesheet" href="style.css">
+  </head>
+  <body class="options">
+    <h1>Tailread settings</h1>
+    <form id="form" novalidate>
+      <label for="hub">Hub address</label>
+      <input id="hub" type="url" placeholder="https://your-hub.your-tailnet.ts.net" autocomplete="off" spellcheck="false" autofocus>
+      <p class="muted">Chrome will ask you to allow access to this address. Tailread reads a page only when you save it, and sends it only to this hub.</p>
+      <button id="save" disabled>Save address</button>
+    </form>
+    <p id="status" role="status" hidden></p>
+    <p class="muted">To change the keyboard shortcut, open <code>chrome://extensions/shortcuts</code>.</p>
+    <script type="module" src="options.js"></script>
+  </body>
+</html>

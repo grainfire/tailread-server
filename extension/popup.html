@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Save to Tailread</title>
+    <link rel="stylesheet" href="style.css">
+  </head>
+  <body class="popup">
+    <form id="form">
+      <h1>Save to Tailread</h1>
+      <p id="page" class="muted"></p>
+      <label for="note">Note (optional)</label>
+      <input id="note" maxlength="2000" autocomplete="off" autofocus>
+      <button id="save" disabled>Save page</button>
+    </form>
+    <p id="status" role="status" hidden></p>
+    <p class="links">
+      <a id="open" target="_blank" rel="noreferrer" hidden>Open in Tailread</a>
+      <button id="settings" type="button" class="link">Settings</button>
+    </p>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

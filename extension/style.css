@@ -1,0 +1,113 @@
+:root {
+  color-scheme: light dark;
+  --blue: light-dark(#254eb4, #8fb0ff);
+  --ink: light-dark(#172643, #e6ebf5);
+  --muted: light-dark(#56667b, #a4b0c4);
+  --line: light-dark(#8592a6, #66748c);
+  --paper: light-dark(#fcfdff, #141b29);
+  --good: light-dark(#1c6b3e, #7fd6a2);
+  --warn: light-dark(#7a4f00, #f0c069);
+  --bad: light-dark(#a3211a, #ff9d94);
+}
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+body {
+  margin: 0;
+  padding: 16px;
+  background: var(--paper);
+  color: var(--ink);
+  font: 14px/1.5 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+.popup {
+  width: 320px;
+}
+.options {
+  max-width: 560px;
+  margin: 32px auto;
+}
+h1 {
+  margin: 0 0 8px;
+  font-size: 16px;
+}
+.options form {
+  margin-bottom: 16px;
+}
+.options h1 {
+  margin-bottom: 24px;
+  font-size: 24px;
+}
+p {
+  margin: 0 0 12px;
+}
+.muted {
+  color: var(--muted);
+}
+#page {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+label {
+  display: block;
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+input {
+  width: 100%;
+  margin-bottom: 12px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+button {
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 6px;
+  background: #254eb4;
+  color: white;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+#status {
+  margin-top: 12px;
+}
+.saved {
+  color: var(--good);
+}
+.partial {
+  color: var(--warn);
+}
+.failed {
+  color: var(--bad);
+}
+.links {
+  display: flex;
+  gap: 16px;
+  margin: 12px 0 0;
+}
+a,
+.link {
+  padding: 0;
+  background: none;
+  color: var(--blue);
+  font-weight: 400;
+  text-decoration: underline;
+}
