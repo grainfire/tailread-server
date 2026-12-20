@@ -3,7 +3,10 @@ package hub
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
 	"html/template"
 	"io"
 	"net/http"
@@ -309,3 +312,78 @@ func TestCountWords(t *testing.T) {
 
 // Keep unused http import check satisfied if needed.
 var _ = http.StatusOK
+
+func TestManifestFigureAndStaticCaches(t *testing.T) {
+	s := testStore(t)
+	h := Handler(s, "")
+
+	do := func(method, path string, headers map[string]string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "http://localhost"+path, nil)
+		for k, v := range headers {
+			r.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+
+	// Put an item with a figure.
+	pngData := append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte{1, 2, 3, 4}, 64)...)
+	sum := sha256.Sum256(pngData)
+	figHash := hex.EncodeToString(sum[:])
+	item, err := s.put(Item{Kind: "article", Title: "With Fig"}, []byte(strings.Repeat("article body ", 60)), figures{figHash: pngData})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Manifest GET (gzip + ETag) -> 304 -> HEAD.
+	w1 := do("GET", "/v1/items", map[string]string{"Accept-Encoding": "gzip"})
+	if w1.Code != 200 || w1.Header().Get("ETag") == "" {
+		t.Fatalf("manifest: %d %q", w1.Code, w1.Header().Get("ETag"))
+	}
+	etag1 := w1.Header().Get("ETag")
+	if w := do("GET", "/v1/items", map[string]string{"If-None-Match": etag1}); w.Code != 304 {
+		t.Fatalf("manifest 304: got %d", w.Code)
+	}
+	if w := do("HEAD", "/v1/items", nil); w.Code != 200 || w.Header().Get("ETag") != etag1 || w.Body.Len() != 0 {
+		t.Fatalf("manifest HEAD: %d %q len=%d", w.Code, w.Header().Get("ETag"), w.Body.Len())
+	}
+
+	// Figure GET -> cached GET -> 304 -> delete item -> figure returns 404 (even with If-None-Match!).
+	wf1 := do("GET", "/figures/"+figHash, nil)
+	if wf1.Code != 200 || wf1.Header().Get("ETag") != `"`+figHash+`"` || !bytes.Equal(wf1.Body.Bytes(), pngData) {
+		t.Fatalf("figure 1: %d %q", wf1.Code, wf1.Header().Get("ETag"))
+	}
+	wf304 := do("GET", "/figures/"+figHash, map[string]string{"If-None-Match": `"` + figHash + `"`})
+	if wf304.Code != 304 {
+		t.Fatalf("figure 304: %d", wf304.Code)
+	}
+
+	// Delete item: must invalidate both manifest cache and figure cache!
+	if _, err := s.SetStatus(item.ID, "deleted"); err != nil {
+		t.Fatal(err)
+	}
+	w2 := do("GET", "/v1/items", map[string]string{"If-None-Match": etag1})
+	if w2.Code != 200 || w2.Header().Get("ETag") == etag1 {
+		t.Fatalf("manifest not invalidated after delete: %d", w2.Code)
+	}
+	var listed []Item
+	if err := json.Unmarshal(w2.Body.Bytes(), &listed); err != nil || len(listed) != 1 || listed[0].Status != "deleted" {
+		t.Fatalf("unexpected manifest after delete: %v %+v", err, listed)
+	}
+	if wfDel := do("GET", "/figures/"+figHash, nil); wfDel.Code != 404 {
+		t.Fatalf("deleted figure still served: %d", wfDel.Code)
+	}
+	if wfDel304 := do("GET", "/figures/"+figHash, map[string]string{"If-None-Match": `"` + figHash + `"`}); wfDel304.Code != 404 {
+		t.Fatalf("deleted figure returned %d on If-None-Match", wfDel304.Code)
+	}
+
+	// Static asset ETag + 304 + gzip.
+	ws := do("GET", "/style.css", map[string]string{"Accept-Encoding": "gzip"})
+	if ws.Code != 200 || ws.Header().Get("Content-Encoding") != "gzip" || ws.Header().Get("ETag") == "" {
+		t.Fatalf("static css: %d %q %q", ws.Code, ws.Header().Get("Content-Encoding"), ws.Header().Get("ETag"))
+	}
+	if ws304 := do("GET", "/style.css", map[string]string{"If-None-Match": ws.Header().Get("ETag")}); ws304.Code != 304 {
+		t.Fatalf("static css 304: %d", ws304.Code)
+	}
+}

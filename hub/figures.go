@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"container/list"
 	"context"
 	"crypto/sha256"
 	"fmt"
@@ -8,8 +9,76 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"sync"
 )
+
+type cachedFigure struct {
+	hash  string
+	media string
+	data  []byte
+}
+
+type figureCache struct {
+	mu       sync.Mutex
+	maxItems int
+	maxBytes int
+	bytes    int
+	ll       *list.List
+	entries  map[string]*list.Element
+}
+
+func newFigureCache(maxItems, maxBytes int) *figureCache {
+	return &figureCache{
+		maxItems: maxItems,
+		maxBytes: maxBytes,
+		ll:       list.New(),
+		entries:  make(map[string]*list.Element),
+	}
+}
+
+func (c *figureCache) get(hash string) (string, []byte, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.entries[hash]; ok {
+		c.ll.MoveToFront(el)
+		ent := el.Value.(*cachedFigure)
+		return ent.media, ent.data, true
+	}
+	return "", nil, false
+}
+
+func (c *figureCache) put(hash, media string, data []byte) {
+	size := len(data) + len(hash) + len(media) + 64
+	if size > c.maxBytes/2 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.entries[hash]; ok {
+		c.ll.MoveToFront(el)
+		return
+	}
+	for (c.bytes+size > c.maxBytes || c.ll.Len() >= c.maxItems) && c.ll.Len() > 0 {
+		back := c.ll.Back()
+		c.ll.Remove(back)
+		old := back.Value.(*cachedFigure)
+		delete(c.entries, old.hash)
+		c.bytes -= len(old.data) + len(old.hash) + len(old.media) + 64
+	}
+	ent := &cachedFigure{hash: hash, media: media, data: data}
+	c.entries[hash] = c.ll.PushFront(ent)
+	c.bytes += size
+}
+
+func (c *figureCache) clear() {
+	c.mu.Lock()
+	c.ll.Init()
+	clear(c.entries)
+	c.bytes = 0
+	c.mu.Unlock()
+}
 
 type figures map[string][]byte
 
@@ -86,24 +155,28 @@ func (s *Store) figure(w http.ResponseWriter, r *http.Request) {
 	hash := r.PathValue("hash")
 	etag := `"` + hash + `"`
 	if matchETag(r.Header.Get("If-None-Match"), etag) {
-		var exists int
-		if failed(w, s.stmts.figureExists.QueryRow(hash).Scan(&exists)) {
-			return
+		if _, _, ok := s.figCache.get(hash); !ok {
+			var exists int
+			if failed(w, s.stmts.figureExists.QueryRow(hash).Scan(&exists)) {
+				return
+			}
 		}
 		w.Header().Set("ETag", etag)
 		w.Header().Set("Cache-Control", "private, max-age=86400, immutable")
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	var data []byte
-	var media string
-	err := s.stmts.figure.QueryRow(hash).Scan(&media, &data)
-	if failed(w, err) {
-		return
+	media, data, ok := s.figCache.get(hash)
+	if !ok {
+		if failed(w, s.stmts.figure.QueryRow(hash).Scan(&media, &data)) {
+			return
+		}
+		s.figCache.put(hash, media, data)
 	}
 	w.Header().Set("ETag", etag)
 	w.Header().Set("Content-Type", media)
 	w.Header().Set("Cache-Control", "private, max-age=86400, immutable")
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	w.Write(data)
 }
 

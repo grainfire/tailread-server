@@ -24,11 +24,14 @@ type Store struct {
 
 	stmts storeStmts
 
-	itemsVer atomic.Uint64
-	posVer   atomic.Uint64
+	itemsVer  atomic.Uint64
+	posVer    atomic.Uint64
+	lastCount atomic.Int64
 
-	rendered *renderCache
-	libCache *libraryCache
+	rendered  *renderCache
+	libCache  *libraryCache
+	manCache  *manifestCache
+	figCache  *figureCache
 }
 
 type storeStmts struct {
@@ -89,6 +92,8 @@ func Open(dir string) (*Store, error) {
 		blobs:    blobs,
 		rendered: newRenderCache(64, 4<<20),
 		libCache: newLibraryCache(),
+		manCache: newManifestCache(),
+		figCache: newFigureCache(32, 8<<20),
 	}
 	if err := s.initLibrary(); err != nil {
 		db.Close()
@@ -229,7 +234,7 @@ func (s *Store) List() ([]Item, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Item{}
+	items := make([]Item, 0, max(0, int(s.lastCount.Load())))
 	for rows.Next() {
 		i, err := scanItem(rows)
 		if err != nil {
@@ -237,7 +242,11 @@ func (s *Store) List() ([]Item, error) {
 		}
 		items = append(items, i)
 	}
-	return items, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	s.lastCount.Store(int64(len(items)))
+	return items, nil
 }
 
 func (s *Store) Put(i Item, body []byte) (Item, error) {
@@ -342,6 +351,9 @@ func (s *Store) SetStatus(id, status string) (Item, error) {
 	}
 	if err == nil {
 		s.itemsVer.Add(1)
+		if status == "deleted" && s.figCache != nil {
+			s.figCache.clear()
+		}
 	}
 	return i, err
 }

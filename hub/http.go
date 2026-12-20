@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,10 +12,139 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
+
+type staticAsset struct {
+	raw         []byte
+	gzip        []byte
+	etag        string
+	contentType string
+}
+
+var (
+	staticAssetsOnce sync.Once
+	staticAssets     map[string]*staticAsset
+)
+
+func loadStaticAssets() map[string]*staticAsset {
+	staticAssetsOnce.Do(func() {
+		specs := []struct {
+			name        string
+			contentType string
+			compressible bool
+		}{
+			{"style.css", "text/css; charset=utf-8", true},
+			{"ui.js", "text/javascript; charset=utf-8", true},
+			{"hills.svg", "image/svg+xml", true},
+			{"favicon.svg", "image/svg+xml", true},
+			{"favicon.ico", "image/x-icon", false},
+			{"apple-touch-icon.png", "image/png", false},
+		}
+		staticAssets = make(map[string]*staticAsset, len(specs))
+		for _, sp := range specs {
+			raw, err := web.ReadFile(sp.name)
+			if err != nil {
+				panic(err)
+			}
+			sum := sha256.Sum256(raw)
+			a := &staticAsset{
+				raw:         raw,
+				etag:        `"` + hex.EncodeToString(sum[:16]) + `"`,
+				contentType: sp.contentType,
+			}
+			if sp.compressible && len(raw) >= 256 {
+				a.gzip = compressGzip(raw)
+			}
+			staticAssets[sp.name] = a
+		}
+	})
+	return staticAssets
+}
+
+func serveStaticAsset(a *staticAsset) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", a.contentType)
+		w.Header().Set("ETag", a.etag)
+		if matchETag(r.Header.Get("If-None-Match"), a.etag) {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		if a.gzip != nil && acceptsGzip(r) {
+			w.Header().Add("Vary", "Accept-Encoding")
+			w.Header().Set("Content-Encoding", "gzip")
+			w.Header().Set("Content-Length", strconv.Itoa(len(a.gzip)))
+			if r.Method != http.MethodHead {
+				w.Write(a.gzip)
+			}
+			return
+		}
+		if a.gzip != nil {
+			w.Header().Add("Vary", "Accept-Encoding")
+		}
+		w.Header().Set("Content-Length", strconv.Itoa(len(a.raw)))
+		if r.Method != http.MethodHead {
+			w.Write(a.raw)
+		}
+	}
+}
+
+type manifestEntry struct {
+	ver  uint64
+	raw  []byte
+	gzip []byte
+	etag string
+}
+
+type manifestCache struct {
+	mu  sync.RWMutex
+	ent *manifestEntry
+}
+
+func newManifestCache() *manifestCache {
+	return &manifestCache{}
+}
+
+func (s *Store) getManifest() (*manifestEntry, error) {
+	ver := s.itemsVer.Load()
+	s.manCache.mu.RLock()
+	ent := s.manCache.ent
+	s.manCache.mu.RUnlock()
+	if ent != nil && ent.ver == ver {
+		return ent, nil
+	}
+	items, err := s.List()
+	if err != nil {
+		return nil, err
+	}
+	if items == nil {
+		items = []Item{}
+	}
+	data, err := json.Marshal(items)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(data)
+	ent = &manifestEntry{
+		ver:  ver,
+		raw:  data,
+		etag: `"` + hex.EncodeToString(sum[:]) + `"`,
+	}
+	if s.itemsVer.Load() == ver {
+		s.manCache.mu.Lock()
+		if s.manCache.ent == nil || s.manCache.ent.ver != ver {
+			s.manCache.ent = ent
+		} else {
+			ent = s.manCache.ent
+		}
+		s.manCache.mu.Unlock()
+	}
+	return ent, nil
+}
 
 func Handler(s *Store, login string) http.Handler {
 	mux := http.NewServeMux()
@@ -29,8 +159,8 @@ func Handler(s *Store, login string) http.Handler {
 	mux.HandleFunc("GET /library", s.library)
 	mux.HandleFunc("GET /read/{id}", s.reader)
 	mux.HandleFunc("POST /library/{id}/{action}", s.move)
-	for _, asset := range []string{"style.css", "ui.js", "hills.svg", "favicon.svg", "favicon.ico", "apple-touch-icon.png"} {
-		mux.HandleFunc("GET /"+asset, func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, web, asset) })
+	for name, asset := range loadStaticAssets() {
+		mux.HandleFunc("GET /"+name, serveStaticAsset(asset))
 	}
 	mux.HandleFunc("GET /v1/items", s.manifest)
 	mux.HandleFunc("GET /v1/items/{id}/body", s.body)
@@ -83,20 +213,39 @@ func respond(w http.ResponseWriter, item Item, err error) {
 }
 
 func (s *Store) manifest(w http.ResponseWriter, r *http.Request) {
-	items, err := s.List()
+	ent, err := s.getManifest()
 	if failed(w, err) {
 		return
 	}
-	if items == nil {
-		items = []Item{}
-	}
-	data, err := json.Marshal(items)
-	if failed(w, err) {
-		return
-	}
-	w.Header().Set("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256(data)))
+	w.Header().Set("ETag", ent.etag)
 	w.Header().Set("Content-Type", "application/json")
-	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
+	if matchETag(r.Header.Get("If-None-Match"), ent.etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	if r.Method == http.MethodHead {
+		w.Header().Set("Content-Length", strconv.Itoa(len(ent.raw)))
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	if len(ent.raw) >= 512 && acceptsGzip(r) {
+		s.manCache.mu.Lock()
+		if ent.gzip == nil {
+			ent.gzip = compressGzip(ent.raw)
+		}
+		gz := ent.gzip
+		s.manCache.mu.Unlock()
+		w.Header().Add("Vary", "Accept-Encoding")
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Set("Content-Length", strconv.Itoa(len(gz)))
+		w.Write(gz)
+		return
+	}
+	if len(ent.raw) >= 512 {
+		w.Header().Add("Vary", "Accept-Encoding")
+	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(ent.raw)))
+	w.Write(ent.raw)
 }
 
 func (s *Store) body(w http.ResponseWriter, r *http.Request) {
