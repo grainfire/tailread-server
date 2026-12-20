@@ -65,7 +65,7 @@ func Open(dir string) (*Store, error) {
 	}
 	base := url.URL{Scheme: "file", Path: filepath.Join(dir, "tailread.db")}
 	writerDSN := base
-	writerDSN.RawQuery = "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-8000)"
+	writerDSN.RawQuery = "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-2000)"
 	db, err := sql.Open("sqlite", writerDSN.String())
 	if err != nil {
 		return nil, err
@@ -90,17 +90,17 @@ func Open(dir string) (*Store, error) {
 	s := &Store{
 		db:       db,
 		blobs:    blobs,
-		rendered: newRenderCache(64, 4<<20),
+		rendered: newRenderCache(64, 2<<20),
 		libCache: newLibraryCache(),
 		manCache: newManifestCache(),
-		figCache: newFigureCache(32, 8<<20),
+		figCache: newFigureCache(16, 4<<20),
 	}
 	if err := s.initLibrary(); err != nil {
 		db.Close()
 		return nil, err
 	}
 	readerDSN := base
-	readerDSN.RawQuery = "_pragma=busy_timeout(5000)&_pragma=query_only(ON)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-8000)"
+	readerDSN.RawQuery = "_pragma=busy_timeout(5000)&_pragma=query_only(ON)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-2000)"
 	rdb, err := sql.Open("sqlite", readerDSN.String())
 	if err != nil {
 		db.Close()
@@ -108,7 +108,7 @@ func Open(dir string) (*Store, error) {
 	}
 	readers := min(4, max(2, runtime.GOMAXPROCS(0)))
 	rdb.SetMaxOpenConns(readers)
-	rdb.SetMaxIdleConns(readers)
+	rdb.SetMaxIdleConns(2)
 	s.rdb = rdb
 	if err := s.prepareStatements(); err != nil {
 		s.Close()

@@ -69,7 +69,11 @@ func (s *Store) initLibrary() error {
  PRAGMA user_version=2;`); err != nil {
 			return err
 		}
-		return tx.Commit()
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		_, _ = s.db.Exec("PRAGMA shrink_memory")
+		return nil
 	}
 
 	// version == 0: fresh library or upgrade from pre-FTS schema.
