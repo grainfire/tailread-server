@@ -3,6 +3,7 @@ package hub
 import (
 	"bytes"
 	"crypto/sha256"
+	"database/sql"
 	"embed"
 	"encoding/hex"
 	"golang.org/x/net/html"
@@ -77,8 +78,15 @@ func (s *Store) library(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	partial := r.URL.Query().Get("partial") == "1"
+	f, err := parseFilter(r.URL.Query())
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	f.Since, f.Until = time.Time{}, time.Time{}
+	view := libraryView{Status: status, Query: q, Partial: partial, Filter: f}
 
-	if q == "" {
+	if q == "" && !f.active() {
 		itemsVer := s.itemsVer.Load()
 		posVer := s.posVer.Load()
 		key := libCacheKey{status: status, partial: partial}
@@ -95,8 +103,11 @@ func (s *Store) library(w http.ResponseWriter, r *http.Request) {
 			serveHTMLBytes(w, r, ent.raw, gz, ent.etag)
 			return
 		}
-		items, err := s.results(r.Context(), status, "")
+		items, err := s.labeled(r.Context(), status, "", Filter{})
 		if failed(w, err) {
+			return
+		}
+		if view.Tags, err = s.TagCounts(r.Context()); failed(w, err) {
 			return
 		}
 		inboxCount, archivedCount := 0, 0
@@ -128,7 +139,8 @@ func (s *Store) library(w http.ResponseWriter, r *http.Request) {
 
 		est := 2048 + len(items)*480
 		buf := bytes.NewBuffer(make([]byte, 0, est))
-		renderLibraryPage(buf, status, "", items, inboxCount, archivedCount, partial)
+		view.Items, view.Inbox, view.Archived = items, inboxCount, archivedCount
+		renderLibraryView(buf, view)
 		raw := buf.Bytes()
 		sum := sha256.Sum256(raw)
 		etag := `"` + hex.EncodeToString(sum[:16]) + `"`
@@ -149,14 +161,18 @@ func (s *Store) library(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	items, err := s.results(r.Context(), status, q)
+	items, err := s.labeled(r.Context(), status, q, f)
 	if failed(w, err) {
+		return
+	}
+	if view.Tags, err = s.TagCounts(r.Context()); failed(w, err) {
 		return
 	}
 	est := 2048 + len(items)*560
 	buf := getRenderBuf(est)
 	defer putRenderBuf(buf)
-	renderLibraryPage(buf, status, q, items, 0, 0, partial)
+	view.Items = items
+	renderLibraryView(buf, view)
 	serveHTMLBytes(w, r, buf.Bytes(), nil, "")
 }
 
@@ -229,18 +245,26 @@ func (s *Store) reader(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Store) move(w http.ResponseWriter, r *http.Request) {
-	status := "archived"
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 	back := "/library"
-	if r.PathValue("action") == "restore" {
-		status = "inbox"
+	var err error
+	switch action := r.PathValue("action"); action {
+	case "archive":
+		_, err = s.SetStatus(r.PathValue("id"), "archived")
+	case "restore":
 		back += "?view=archived"
-	} else if r.PathValue("action") != "archive" {
+		_, err = s.SetStatus(r.PathValue("id"), "inbox")
+	case actFavorite, actUnfavorite:
+		var missing []string
+		if _, missing, err = s.Apply(r.Context(), []string{r.PathValue("id")}, action, nil); err == nil && len(missing) > 0 {
+			err = sql.ErrNoRows
+		}
+	default:
 		http.NotFound(w, r)
 		return
 	}
-	_, err := s.SetStatus(r.PathValue("id"), status)
 	if !failed(w, err) {
-		http.Redirect(w, r, back, http.StatusSeeOther)
+		http.Redirect(w, r, safeBack(r.FormValue("back"), back), http.StatusSeeOther)
 	}
 }
 

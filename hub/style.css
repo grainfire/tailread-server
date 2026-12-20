@@ -604,3 +604,122 @@ body:has(dialog[open]) {
 .copy button {
   flex: none;
 }
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 0 2px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 12px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.chip svg {
+  width: 15px;
+  height: 15px;
+}
+.chip small {
+  padding: 0 6px;
+}
+.chip[aria-current] {
+  background: #ebf2ff;
+}
+.filters .clear,
+.tags a {
+  color: var(--blue);
+  font-size: 14px;
+}
+.filters .clear {
+  text-decoration: underline;
+}
+.tags {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 10px 0 0;
+  padding: 0;
+}
+.byline .tags {
+  margin: 0;
+}
+article .entry {
+  flex: 1;
+}
+article .pick {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--blue);
+  cursor: pointer;
+}
+.actions {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+.fav[aria-pressed="true"] {
+  color: #b7860b;
+}
+.fav[aria-pressed="true"] svg {
+  fill: currentColor;
+}
+.bulk {
+  display: none;
+  position: sticky;
+  bottom: 16px;
+  z-index: 2;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 18px;
+  padding: 10px 12px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: 0 8px 24px rgb(23 38 67 / 0.14);
+}
+.list:has(.pick:checked) .bulk {
+  display: flex;
+}
+.bulk output {
+  font-weight: 600;
+  padding: 0 6px;
+}
+.bulk input {
+  width: 130px;
+}
+.bulk button {
+  height: 38px;
+  padding: 0 12px;
+}
+[data-theme="dark"] :is(.bulk, .chip[aria-current]) {
+  background: #1b273b;
+}
+[data-theme="dark"] .fav[aria-pressed="true"] {
+  color: #ffde92;
+}
+@media (max-width: 680px) {
+  article .actions {
+    position: absolute;
+    right: 0;
+    top: 12px;
+  }
+  article .actions form {
+    position: static;
+  }
+  article .byline {
+    padding-right: 90px;
+  }
+  .bulk input {
+    width: 100%;
+  }
+}

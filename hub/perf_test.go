@@ -63,7 +63,7 @@ func TestUpgradeV1ToV2Library(t *testing.T) {
 	}
 	db.Close()
 
-	// Opening with current Store must upgrade safely to user_version=2.
+	// Opening with current Store must upgrade safely through version 2 to the current version 3.
 	s, err := Open(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -71,8 +71,8 @@ func TestUpgradeV1ToV2Library(t *testing.T) {
 	defer s.Close()
 
 	var ver int
-	if err := s.db.QueryRow("PRAGMA user_version").Scan(&ver); err != nil || ver != 2 {
-		t.Fatalf("expected user_version=2, got %d (%v)", ver, err)
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&ver); err != nil || ver != 3 {
+		t.Fatalf("expected user_version=3, got %d (%v)", ver, err)
 	}
 
 	h := Handler(s, "")

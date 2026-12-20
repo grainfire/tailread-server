@@ -168,7 +168,11 @@ func searchable(i Item, data []byte) string {
 
 func itemMeta(i Item) string {
 	date, _ := time.Parse(time.RFC3339, i.CreatedAt)
-	return strings.Join([]string{i.Title, i.Note, i.SourceURL, i.SourceAgent, i.CreatedAt, date.Format("Jan 2, 2006"), i.Kind}, " ")
+	meta := strings.Join([]string{i.Title, i.Note, i.SourceURL, i.SourceAgent, i.CreatedAt, date.Format("Jan 2, 2006"), i.Kind}, " ")
+	if len(i.Tags) > 0 {
+		meta += " " + strings.Join(i.Tags, " ")
+	}
+	return meta
 }
 
 func (s *Store) indexItemStmt(tx *sql.Tx, rowID int64, i Item, body string) error {

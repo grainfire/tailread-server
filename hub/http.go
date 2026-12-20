@@ -167,6 +167,14 @@ func Handler(s *Store, login string) http.Handler {
 	mux.HandleFunc("POST /v1/items", s.ingest)
 	mux.HandleFunc("POST /v1/items/{id}/archive", s.mutate)
 	mux.HandleFunc("DELETE /v1/items/{id}", s.mutate)
+	mux.HandleFunc("GET /v1/items/{id}", s.item)
+	mux.HandleFunc("GET /v1/items/{id}/text", s.text)
+	mux.HandleFunc("POST /v1/items/{id}/tags", s.retag)
+	mux.HandleFunc("POST /v1/items/{id}/favorite", s.favorite)
+	mux.HandleFunc("POST /v1/bulk", s.bulk)
+	mux.HandleFunc("GET /v1/search", s.search)
+	mux.HandleFunc("GET /v1/tags", s.tags)
+	mux.HandleFunc("POST /library/bulk", s.libraryBulk)
 	protected := http.NewCrossOriginProtection().Handler(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -321,7 +329,8 @@ type submission struct {
 	Title       string `json:"title"`
 	SourceAgent string `json:"source_agent"`
 	Note        string `json:"note"`
-	RequestID   string `json:"request_id"`
+	RequestID   string   `json:"request_id"`
+	Tags        []string `json:"tags"`
 }
 
 func (s *Store) ingest(w http.ResponseWriter, r *http.Request) {
@@ -419,6 +428,12 @@ func (s *Store) ingest(w http.ResponseWriter, r *http.Request) {
 				if !sawReqID {
 					in.RequestID, sawReqID = string(val), true
 				}
+			case "tags":
+				if len(in.Tags) > maxTagsPerItem {
+					fail(w, 400, errTooManyTags.Error())
+					return
+				}
+				in.Tags = append(in.Tags, string(val))
 			}
 		}
 		if !sawFile {
@@ -453,6 +468,11 @@ func (s *Store) ingest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	tags, err := normalizeTags(in.Tags)
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
 	if in.RequestID != "" {
 		old, err := s.ByRequest(in.RequestID)
 		if !errors.Is(err, sql.ErrNoRows) {
@@ -475,7 +495,7 @@ func (s *Store) ingest(w http.ResponseWriter, r *http.Request) {
 	} else if media == "multipart/form-data" {
 		item.Kind = "pdf"
 	}
-	item.RequestID, item.SourceAgent, item.Note = in.RequestID, in.SourceAgent, in.Note
+	item.RequestID, item.SourceAgent, item.Note, item.Tags = in.RequestID, in.SourceAgent, in.Note, tags
 	if title := strings.TrimSpace(in.Title); title != "" {
 		item.Title = title
 	}

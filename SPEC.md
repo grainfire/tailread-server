@@ -18,6 +18,10 @@
 - `body_bytes` (integer)
 - `request_id` (unique nullable idempotency key for safe retries)
 - `created_at`, `updated_at` (RFC 3339 UTC)
+- `favorite` (boolean, default `false`)
+- `tags` (sorted list of unique tags, default `[]`)
+
+`favorite` and `tags` arrived in library version 3 (SQLite `user_version` 3). The hub adds them on startup in one transaction: an `items.favorite` column and an `item_tags(id, tag)` table. Existing items keep every field and start with no tags. If the upgrade fails, the library stays at version 2. Changing tags or the favorite flag updates `updated_at`. Deleting an item clears both.
 
 ## HTTP API (Bound to `127.0.0.1`, Proxied via `tailscale serve --bg`)
 - `POST /v1/items` — Ingest URL (server fetches with SSRF guard + size/time cap, extracts with `go-readability`, detects PDF responses, falls back to `link` if paywalled/blocked), raw Markdown/text, or multipart PDF upload. Supports `Idempotency-Key` / `request_id`.
@@ -25,6 +29,13 @@
 - `GET /v1/items/{id}/body` — Stream immutable Markdown/text or PDF bytes (`ETag` = `body_sha256`).
 - `POST /v1/items/{id}/archive` — Idempotent archive (also supports unarchive).
 - `DELETE /v1/items/{id}` — Final deletion (deletion wins over late offline archive).
+- `GET /v1/items/{id}` — One item's metadata, including a deletion tombstone.
+- `GET /v1/items/{id}/text` — Readable text for agents: an article's Markdown or a PDF's extracted text layer (empty when the PDF has none).
+- `GET /v1/search` — Search or list inbox and archived items, newest first.
+- `GET /v1/tags` — Tags on inbox and archived items with counts.
+- `POST /v1/items/{id}/tags` — Add, remove or replace tags.
+- `POST /v1/items/{id}/favorite` — Idempotent favorite (also supports unfavorite).
+- `POST /v1/bulk` — One action over up to 500 items in a single transaction.
 - `GET /v1/hub` — Returns `{"service":"tailread"}` so `tailread setup` can recognize a hub. Requires the owner identity like every other route.
 
 ### Wire format
@@ -36,6 +47,21 @@
 - Successful writes return an item with HTTP 200. Missing optional fields are omitted. The manifest is a JSON array in reverse insertion order. Send its quoted ETag in `If-None-Match` for a 304 when unchanged.
 - Bodies use `text/plain; charset=utf-8` or `application/pdf`. A deleted or link-only body returns 404.
 - Archive accepts an empty POST or `{"archived":true}`. Send `{"archived":false}` to restore the inbox status. A late archive or restore returns the deleted item unchanged.
+
+### Tags, favorites and bulk actions
+
+- A tag is lowercased, and runs of spaces become one `-`. A leading `#` is dropped. Tags may contain letters, digits, marks and `- _ . / +`, up to 64 bytes each. An item has at most 32 tags. Invalid tags return 400.
+- `POST /v1/items` accepts `tags`: a JSON array, or repeated `tags` fields in a multipart upload. Replays keep the tags of the first save.
+- `POST /v1/items/{id}/tags` takes `{"tags":[...]}` to replace all tags, or `{"add":[...],"remove":[...]}`. It returns the item.
+- `POST /v1/items/{id}/favorite` accepts an empty POST or `{"favorite":true}`. Send `{"favorite":false}` to unmark it. It returns the item.
+- `POST /v1/bulk` takes `{"ids":[...],"action":"...","tags":[...]}`. Actions are `tag`, `untag`, `set` (replace tags), `favorite`, `unfavorite`, `archive`, `restore` and `delete`. Only the tag actions take `tags`. It returns `{"items":[...],"missing":[...]}` with the current state of each item found, once per ID, and the IDs it did not find. Deleted items are returned unchanged. Items that already match keep their `updated_at`.
+- Tags are part of each item's searchable metadata, so a search for a tag also finds the items that carry it.
+
+### Search and reading for agents
+
+- `GET /v1/search` takes `q` (optional full-text query with the library's prefix matching), `status` (`inbox`, `archived` or `all`, the default), `tag` (repeat or separate with commas; items must have every tag), `favorite=true`, `since` and `until` (`YYYY-MM-DD` in UTC or RFC 3339; `until` includes that day) and `limit` (1 to 100, default 20). It returns `{"items":[...],"total":n}`. Each item has the usual fields, `progress` (reading position, 0 to 10000) and, for body matches, a plain-text `excerpt`. `total` counts every match before `limit`.
+- `GET /v1/items/{id}/text` returns `text/plain; charset=utf-8`. Link-only and deleted items return 404.
+- These routes only read. Like every route, they require the owner identity. Writes go through `CrossOriginProtection`.
 
 ## Offline Sync Contract (All Clients)
 1. Sync manifest on launch, foreground, and pull-to-refresh.

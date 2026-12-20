@@ -31,6 +31,7 @@ const (
 <symbol id="archive" viewBox="0 0 24 24"><path d="M4 9v11h16V9M3 4h18v5H3zM10 13h4"/></symbol>
 <symbol id="restore" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></symbol>
 <symbol id="out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+<symbol id="star" viewBox="0 0 24 24"><path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></symbol>
 </svg>`
 	htmlTheme = `<button class="theme" aria-label="Toggle dark mode" title="Toggle dark mode"><svg viewBox="0 0 24 24"><path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z"/></svg></button>`
 	htmlLogo  = `<a class="logo" href="/library"><svg viewBox="0 0 36 36" aria-hidden="true"><path fill="currentColor" stroke="none" d="M2 6q9 0 14 5v21Q11 27 2 27zm32 0q-9 0-15 5v21q6-5 15-5z"/><path stroke="white" d="M6 12l6 2m-6 4 6 2m12-6 6-2"/></svg>Tailread</a>`
@@ -263,27 +264,170 @@ func parseDigits4(s string) (int, bool) {
 }
 
 func writeMoveForm(buf *bytes.Buffer, i Item) {
+	writeMoveFormBack(buf, i, "")
+}
+
+func writeBack(buf *bytes.Buffer, back string) {
+	if back != "" {
+		buf.WriteString(`<input type="hidden" name="back" value="`)
+		writeEscapedHTML(buf, back)
+		buf.WriteString(`">`)
+	}
+}
+
+func writeMoveFormBack(buf *bytes.Buffer, i Item, back string) {
 	buf.WriteString(`<form method="post" action="/library/`)
 	writeEscapedHTML(buf, i.ID)
 	if i.Status == "inbox" {
-		buf.WriteString(`/archive">` + "\n" + `<button title="Archive" aria-label="Archive `)
+		buf.WriteString(`/archive">` + "\n")
+		writeBack(buf, back)
+		buf.WriteString(`<button title="Archive" aria-label="Archive `)
 		writeEscapedHTML(buf, i.Title)
 		buf.WriteString(`"><svg><use href="#archive"/></svg><span>Archive</span></button>` + "\n</form>")
 	} else {
-		buf.WriteString(`/restore">` + "\n" + `<button title="Restore to inbox" aria-label="Restore `)
+		buf.WriteString(`/restore">` + "\n")
+		writeBack(buf, back)
+		buf.WriteString(`<button title="Restore to inbox" aria-label="Restore `)
 		writeEscapedHTML(buf, i.Title)
 		buf.WriteString(`"><svg><use href="#restore"/></svg><span>Restore</span></button></form>`)
 	}
 }
 
-func renderLibraryResults(buf *bytes.Buffer, status, q string, items []result, inboxCount, archivedCount int) {
+func writeFavoriteForm(buf *bytes.Buffer, i Item, back string) {
+	buf.WriteString(`<form method="post" action="/library/`)
+	writeEscapedHTML(buf, i.ID)
+	if i.Favorite {
+		buf.WriteString(`/unfavorite">`)
+	} else {
+		buf.WriteString(`/favorite">`)
+	}
+	writeBack(buf, back)
+	buf.WriteString(`<button class="fav" title="Favorite" aria-pressed="`)
+	buf.WriteString(strconv.FormatBool(i.Favorite))
+	buf.WriteString(`" aria-label="Favorite `)
+	writeEscapedHTML(buf, i.Title)
+	buf.WriteString(`"><svg><use href="#star"/></svg></button></form>`)
+}
+
+// libraryView is everything the library page shows.
+type libraryView struct {
+	Status, Query   string
+	Items           []result
+	Inbox, Archived int
+	Partial         bool
+	Filter          Filter
+	Tags            []tagCount
+}
+
+// link builds a library URL for this view with another status, tag set or favorite filter.
+func (v libraryView) link(status string, tags []string, favorite bool) string {
+	params := []string{}
+	if status == "archived" {
+		params = append(params, "view=archived")
+	}
+	if v.Query != "" {
+		params = append(params, "q="+url.QueryEscape(v.Query))
+	}
+	for _, t := range tags {
+		params = append(params, "tag="+url.QueryEscape(t))
+	}
+	if favorite {
+		params = append(params, "favorite=1")
+	}
+	if len(params) == 0 {
+		return "/library"
+	}
+	return "/library?" + strings.Join(params, "&")
+}
+
+func (v libraryView) here() string { return v.link(v.Status, v.Filter.Tags, v.Filter.Favorite) }
+
+// toggled returns the active tags with tag added or removed.
+func (v libraryView) toggled(tag string) []string {
+	out := []string{}
+	found := false
+	for _, t := range v.Filter.Tags {
+		if t == tag {
+			found = true
+		} else {
+			out = append(out, t)
+		}
+	}
+	if !found {
+		out = append(out, tag)
+	}
+	return out
+}
+
+func writeFilters(buf *bytes.Buffer, v libraryView) {
 	var numBuf [20]byte
-	if q != "" {
+	buf.WriteString(`<div class="filters"><a class="chip" href="`)
+	writeEscapedHTML(buf, v.link(v.Status, v.Filter.Tags, !v.Filter.Favorite))
+	buf.WriteByte('"')
+	if v.Filter.Favorite {
+		buf.WriteString(` aria-current="true"`)
+	}
+	buf.WriteString(`><svg><use href="#star"/></svg>Favorites</a>`)
+	shown := 0
+	for _, t := range v.Tags {
+		active := false
+		for _, a := range v.Filter.Tags {
+			active = active || a == t.Tag
+		}
+		if !active && shown >= 24 {
+			continue
+		}
+		shown++
+		buf.WriteString(`<a class="chip" href="`)
+		writeEscapedHTML(buf, v.link(v.Status, v.toggled(t.Tag), v.Filter.Favorite))
+		buf.WriteByte('"')
+		if active {
+			buf.WriteString(` aria-current="true"`)
+		}
+		buf.WriteString(`>#`)
+		writeEscapedHTML(buf, t.Tag)
+		buf.WriteString(` <small>`)
+		buf.Write(strconv.AppendInt(numBuf[:0], int64(t.Count), 10))
+		buf.WriteString(`</small></a>`)
+	}
+	if v.Filter.active() {
+		buf.WriteString(`<a class="clear" href="`)
+		writeEscapedHTML(buf, v.link(v.Status, nil, false))
+		buf.WriteString(`">Clear filters</a>`)
+	}
+	buf.WriteString("</div>\n")
+}
+
+func writeTagList(buf *bytes.Buffer, v libraryView, tags []string) {
+	if len(tags) == 0 {
+		return
+	}
+	buf.WriteString(`<ul class="tags">`)
+	for _, t := range tags {
+		buf.WriteString(`<li><a href="`)
+		writeEscapedHTML(buf, v.link(v.Status, []string{t}, false))
+		buf.WriteString(`">#`)
+		writeEscapedHTML(buf, t)
+		buf.WriteString(`</a></li>`)
+	}
+	buf.WriteString(`</ul>`)
+}
+
+func renderLibraryResults(buf *bytes.Buffer, v libraryView) {
+	status, q, items := v.Status, v.Query, v.Items
+	filtered := v.Filter.active()
+	var numBuf [20]byte
+	if q != "" || filtered {
 		buf.WriteString(`<h1 class="matches" role="status">`)
 		buf.Write(strconv.AppendInt(numBuf[:0], int64(len(items)), 10))
-		if len(items) == 1 {
+		switch {
+		case q == "" && len(items) == 1:
+			buf.WriteString(" item in ")
+		case q == "":
+			buf.WriteString(" items in ")
+		case len(items) == 1:
 			buf.WriteString(" match in ")
-		} else {
+		default:
 			buf.WriteString(" matches in ")
 		}
 		if status == "inbox" {
@@ -295,54 +439,51 @@ func renderLibraryResults(buf *bytes.Buffer, status, q string, items []result, i
 		buf.WriteString(`<section class="banner"><h1>Reading list</h1></section>`)
 	}
 
-	var escQ string
-	if q != "" {
-		escQ = url.QueryEscape(q)
-	}
-	buf.WriteString(`<nav><a href="/library`)
-	if escQ != "" {
-		buf.WriteString("?q=")
-		buf.WriteString(escQ)
-	}
+	buf.WriteString(`<nav><a href="`)
+	writeEscapedHTML(buf, v.link("inbox", v.Filter.Tags, v.Filter.Favorite))
 	buf.WriteByte('"')
 	if status == "inbox" {
 		buf.WriteString(` aria-current="page"`)
 	}
 	buf.WriteString(">Inbox ")
-	if q == "" {
+	if q == "" && !filtered {
 		buf.WriteString("<small>")
-		buf.Write(strconv.AppendInt(numBuf[:0], int64(inboxCount), 10))
+		buf.Write(strconv.AppendInt(numBuf[:0], int64(v.Inbox), 10))
 		buf.WriteString("</small>")
 	}
-	buf.WriteString("</a>\n<a href=\"/library?view=archived")
-	if escQ != "" {
-		buf.WriteString("&amp;q=")
-		buf.WriteString(escQ)
-	}
+	buf.WriteString("</a>\n<a href=\"")
+	writeEscapedHTML(buf, v.link("archived", v.Filter.Tags, v.Filter.Favorite))
 	buf.WriteByte('"')
 	if status == "archived" {
 		buf.WriteString(` aria-current="page"`)
 	}
 	buf.WriteString(">Archive ")
-	if q == "" {
+	if q == "" && !filtered {
 		buf.WriteString("<small>")
-		buf.Write(strconv.AppendInt(numBuf[:0], int64(archivedCount), 10))
+		buf.Write(strconv.AppendInt(numBuf[:0], int64(v.Archived), 10))
 		buf.WriteString("</small>")
 	}
 	buf.WriteString("</a></nav>\n")
+	writeFilters(buf, v)
 
 	if len(items) == 0 {
 		buf.WriteString(`<p class="empty" role="status">`)
 		if q != "" {
+			other := "inbox"
 			if status == "inbox" {
-				buf.WriteString(`No matches in Inbox. <a href="/library?view=archived&amp;q=`)
-				buf.WriteString(escQ)
+				buf.WriteString(`No matches in Inbox. <a href="`)
+				other = "archived"
+			} else {
+				buf.WriteString(`No matches in Archive. <a href="`)
+			}
+			writeEscapedHTML(buf, v.link(other, v.Filter.Tags, v.Filter.Favorite))
+			if other == "archived" {
 				buf.WriteString(`">Search Archive</a>`)
 			} else {
-				buf.WriteString(`No matches in Archive. <a href="/library?q=`)
-				buf.WriteString(escQ)
 				buf.WriteString(`">Search Inbox</a>`)
 			}
+		} else if filtered {
+			buf.WriteString(`No items match these filters.`)
 		} else if status == "inbox" {
 			buf.WriteString(`Your inbox is empty. Save a URL, text, or PDF with <code>tailread add</code>.`)
 		} else {
@@ -352,10 +493,15 @@ func renderLibraryResults(buf *bytes.Buffer, status, q string, items []result, i
 		return
 	}
 
+	back := v.here()
 	for idx := range items {
 		it := &items[idx]
 		source, title := displaySourceAndTitle(it.Item)
-		buf.WriteString("<article>\n<div class=\"entry\">\n<div class=\"byline\"><strong>")
+		buf.WriteString("<article>\n<input class=\"pick\" type=\"checkbox\" form=\"bulk\" name=\"id\" value=\"")
+		writeEscapedHTML(buf, it.ID)
+		buf.WriteString(`" aria-label="Select `)
+		writeEscapedHTML(buf, title)
+		buf.WriteString("\">\n<div class=\"entry\">\n<div class=\"byline\"><strong>")
 		writeEscapedHTML(buf, source)
 		buf.WriteString("</strong><time>")
 		writeFormattedDate(buf, it.CreatedAt)
@@ -399,15 +545,36 @@ func renderLibraryResults(buf *bytes.Buffer, status, q string, items []result, i
 			writeHighlightedHTML(buf, it.Excerpt)
 			buf.WriteString("</p>")
 		}
-		buf.WriteString("\n</div>")
-		writeMoveForm(buf, it.Item)
-		buf.WriteString("\n</article>\n")
+		writeTagList(buf, v, it.Tags)
+		buf.WriteString("\n</div><div class=\"actions\">")
+		writeFavoriteForm(buf, it.Item, back)
+		writeMoveFormBack(buf, it.Item, back)
+		buf.WriteString("</div>\n</article>\n")
 	}
 }
 
+func writeBulkForm(buf *bytes.Buffer, v libraryView) {
+	buf.WriteString(`<form id="bulk" class="bulk" method="post" action="/library/bulk" aria-label="Selected items">`)
+	writeBack(buf, v.here())
+	buf.WriteString(`<output id="picked">Selected</output>` +
+		`<label><input name="tag" maxlength="200" placeholder="Tags" aria-label="Tags, separated by commas" autocomplete="off"></label>` +
+		`<button name="action" value="tag">Add tag</button><button name="action" value="untag">Remove tag</button>` +
+		`<button name="action" value="favorite"><svg><use href="#star"/></svg>Favorite</button><button name="action" value="unfavorite">Unfavorite</button>`)
+	if v.Status == "inbox" {
+		buf.WriteString(`<button name="action" value="archive"><svg><use href="#archive"/></svg>Archive</button>`)
+	} else {
+		buf.WriteString(`<button name="action" value="restore"><svg><use href="#restore"/></svg>Restore</button>`)
+	}
+	buf.WriteString(`<button type="reset">Clear</button></form>`)
+}
+
 func renderLibraryPage(buf *bytes.Buffer, status, q string, items []result, inboxCount, archivedCount int, partial bool) {
-	if partial {
-		renderLibraryResults(buf, status, q, items, inboxCount, archivedCount)
+	renderLibraryView(buf, libraryView{Status: status, Query: q, Items: items, Inbox: inboxCount, Archived: archivedCount, Partial: partial})
+}
+
+func renderLibraryView(buf *bytes.Buffer, v libraryView) {
+	if v.Partial {
+		renderLibraryResults(buf, v)
 		return
 	}
 	buf.WriteString(htmlHeadPrefix)
@@ -416,16 +583,26 @@ func renderLibraryPage(buf *bytes.Buffer, status, q string, items []result, inbo
 	buf.WriteString("\n<header><div class=\"bar\">")
 	buf.WriteString(htmlLogo)
 	buf.WriteString("\n<form role=\"search\">")
-	if status == "archived" {
+	if v.Status == "archived" {
 		buf.WriteString(`<input type="hidden" name="view" value="archived">`)
 	}
+	for _, t := range v.Filter.Tags {
+		buf.WriteString(`<input type="hidden" name="tag" value="`)
+		writeEscapedHTML(buf, t)
+		buf.WriteString(`">`)
+	}
+	if v.Filter.Favorite {
+		buf.WriteString(`<input type="hidden" name="favorite" value="1">`)
+	}
 	buf.WriteString(`<label><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input aria-label="Search this list" type="search" name="q" maxlength="240" value="`)
-	writeEscapedHTML(buf, q)
+	writeEscapedHTML(buf, v.Query)
 	buf.WriteString(`" placeholder="Search"></label></form>`)
 	buf.WriteString(htmlTheme)
 	buf.WriteString("</div></header>\n<main class=\"list\">\n<div id=\"results\">")
-	renderLibraryResults(buf, status, q, items, inboxCount, archivedCount)
-	buf.WriteString("</div>\n<footer><a class=\"connect-link\" href=\"/connect\">Connect a device</a></footer></main></body></html>")
+	renderLibraryResults(buf, v)
+	buf.WriteString("</div>\n")
+	writeBulkForm(buf, v)
+	buf.WriteString("\n<footer><a class=\"connect-link\" href=\"/connect\">Connect a device</a></footer></main></body></html>")
 }
 
 func renderReaderPage(buf *bytes.Buffer, i Item, position int, bodyHTML string, minutes int) {
@@ -446,6 +623,7 @@ func renderReaderPage(buf *bytes.Buffer, i Item, position int, bodyHTML string, 
 	}
 	buf.WriteString("</a>\n<button id=\"size\" aria-label=\"Change text size\" title=\"Change text size\">Aa</button>\n")
 	buf.WriteString(htmlTheme)
+	writeFavoriteForm(buf, i, "/read/"+i.ID)
 	writeMoveForm(buf, i)
 	buf.WriteString("</div><progress max=\"100\" value=\"0\" aria-label=\"Reading progress\"></progress></header>\n<main class=\"reader\" data-position=\"")
 	buf.Write(strconv.AppendInt(numBuf[:0], int64(position), 10))
@@ -462,7 +640,9 @@ func renderReaderPage(buf *bytes.Buffer, i Item, position int, bodyHTML string, 
 		buf.WriteString("</strong>")
 	}
 	buf.Write(strconv.AppendInt(numBuf[:0], int64(minutes), 10))
-	buf.WriteString(" min read</div>\n<h1>")
+	buf.WriteString(" min read")
+	writeTagList(buf, libraryView{Status: i.Status}, i.Tags)
+	buf.WriteString("</div>\n<h1>")
 	writeEscapedHTML(buf, title)
 	buf.WriteString("</h1>\n<div class=\"prose\">")
 	buf.WriteString(bodyHTML)
@@ -515,6 +695,12 @@ func readerETag(i Item, position int) string {
 	h.Write([]byte(i.SourceURL))
 	h.Write([]byte{0})
 	h.Write([]byte(i.SourceAgent))
+	h.Write([]byte{0})
+	h.Write([]byte(strconv.FormatBool(i.Favorite)))
+	for _, t := range i.Tags {
+		h.Write([]byte{0})
+		h.Write([]byte(t))
+	}
 	sum := h.Sum(nil)
 	var out [2 + 32]byte
 	out[0] = '"'

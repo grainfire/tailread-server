@@ -20,6 +20,8 @@ document.addEventListener("DOMContentLoaded", () => {
     update();
   };
   const input = document.querySelector("input[type=search]");
+  const bulk = document.querySelector("#bulk");
+  if (bulk) setupBulk(bulk);
   if (input) searchLibrary(input);
   else if (document.querySelector("#viewer")) setupReader();
   else setupCopy();
@@ -55,6 +57,22 @@ function searchLibrary(input) {
       }
     }, 220);
   };
+}
+
+function setupBulk(form) {
+  const picked = form.querySelector("#picked");
+  const update = () => {
+    const count = document.querySelectorAll(".pick:checked").length;
+    picked.textContent = count === 1 ? "1 selected" : `${count} selected`;
+  };
+  document.addEventListener("change", (event) => {
+    if (event.target.matches(".pick")) update();
+  });
+  form.addEventListener("reset", () => setTimeout(update));
+  form.addEventListener("submit", () => {
+    form.elements.back.value = location.pathname + location.search;
+  });
+  update();
 }
 
 function setupCopy() {

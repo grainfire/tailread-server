@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"testing"
 )
 
@@ -38,7 +39,7 @@ func TestStoreReplayAndRestart(t *testing.T) {
 	if err != nil || archived.Status != "archived" {
 		t.Fatal(archived, err)
 	}
-	if replay, err := s.SetStatus(i.ID, "archived"); err != nil || replay != archived {
+	if replay, err := s.SetStatus(i.ID, "archived"); err != nil || !reflect.DeepEqual(replay, archived) {
 		t.Fatal(replay, err)
 	}
 	if restored, err := s.SetStatus(i.ID, "inbox"); err != nil || restored.Status != "inbox" {
@@ -56,11 +57,11 @@ func TestStoreReplayAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if replay, err := s.Put(Item{Kind: "link", RequestID: "once"}, nil); err != nil || replay != deleted {
+	if replay, err := s.Put(Item{Kind: "link", RequestID: "once"}, nil); err != nil || !reflect.DeepEqual(replay, deleted) {
 		t.Fatal(replay, err)
 	}
 	for _, state := range []string{"archived", "inbox", "deleted"} {
-		if replay, err := s.SetStatus(i.ID, state); err != nil || replay != deleted {
+		if replay, err := s.SetStatus(i.ID, state); err != nil || !reflect.DeepEqual(replay, deleted) {
 			t.Fatal(replay, err)
 		}
 	}
@@ -76,7 +77,7 @@ func TestStoreReplayAndRestart(t *testing.T) {
 		t.Fatal(data, err)
 	}
 	rows, err := s.List()
-	if err != nil || len(rows) != 3 || rows[0] != link || rows[1] != duplicate || rows[2] != deleted {
+	if err != nil || len(rows) != 3 || !reflect.DeepEqual(rows[0], link) || !reflect.DeepEqual(rows[1], duplicate) || !reflect.DeepEqual(rows[2], deleted) {
 		t.Fatal(rows, err)
 	}
 }
@@ -100,11 +101,11 @@ func TestConcurrentRetries(t *testing.T) {
 	}
 	first := <-results
 	for range n - 1 {
-		if other := <-results; other != first {
+		if other := <-results; !reflect.DeepEqual(other, first) {
 			t.Errorf("%+v != %+v", other, first)
 		}
 	}
-	if got, err := s.ByRequest("same"); err != nil || got != first {
+	if got, err := s.ByRequest("same"); err != nil || !reflect.DeepEqual(got, first) {
 		t.Fatal(got, err)
 	}
 }

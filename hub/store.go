@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -95,7 +96,11 @@ func Open(dir string) (*Store, error) {
 		manCache: newManifestCache(),
 		figCache: newFigureCache(16, 4<<20),
 	}
-	if err := s.initLibrary(); err != nil {
+	err = s.initLibrary()
+	if err == nil {
+		err = s.migrateLabels()
+	}
+	if err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -207,7 +212,15 @@ func scanItem(row interface{ Scan(...any) error }) (Item, error) {
 }
 
 func (s *Store) Get(id string) (Item, error) {
-	return scanItem(s.stmts.get.QueryRow(id))
+	return s.labeled1(scanItem(s.stmts.get.QueryRow(id)))
+}
+
+// labeled1 adds tags and the favorite flag to an item read without them.
+func (s *Store) labeled1(i Item, err error) (Item, error) {
+	if err != nil {
+		return i, err
+	}
+	return i, s.label(context.Background(), s.rdb, &i)
 }
 
 func (s *Store) getWithPosition(id string) (Item, int, error) {
@@ -215,11 +228,12 @@ func (s *Store) getWithPosition(id string) (Item, int, error) {
 	var pos int
 	err := s.stmts.getWithPos.QueryRow(id).Scan(&i.ID, &i.Kind, &i.Title, &i.SourceURL, &i.SourceAgent, &i.Note,
 		&i.Status, &i.BodySHA256, &i.BodyBytes, &i.RequestID, &i.CreatedAt, &i.UpdatedAt, &pos)
+	i, err = s.labeled1(i, err)
 	return i, pos, err
 }
 
 func (s *Store) ByRequest(key string) (Item, error) {
-	return scanItem(s.stmts.byRequest.QueryRow(key))
+	return s.labeled1(scanItem(s.stmts.byRequest.QueryRow(key)))
 }
 
 func (s *Store) List() ([]Item, error) {
@@ -245,6 +259,13 @@ func (s *Store) List() ([]Item, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	l, err := s.allLabels(context.Background())
+	if err != nil {
+		return nil, err
+	}
+	for k := range items {
+		l.apply(&items[k])
+	}
 	s.lastCount.Store(int64(len(items)))
 	return items, nil
 }
@@ -253,6 +274,10 @@ func (s *Store) Put(i Item, body []byte) (Item, error) {
 	return s.put(i, body, nil)
 }
 func (s *Store) put(i Item, body []byte, images figures) (Item, error) {
+	tags, err := normalizeTags(i.Tags)
+	if err != nil {
+		return Item{}, err
+	}
 	if i.RequestID != "" {
 		if old, err := s.ByRequest(i.RequestID); err == nil {
 			return old, nil
@@ -283,11 +308,18 @@ func (s *Store) put(i Item, body []byte, images figures) (Item, error) {
 		&rowID, &stored.ID, &stored.Kind, &stored.Title, &stored.SourceURL, &stored.SourceAgent, &stored.Note,
 		&stored.Status, &stored.BodySHA256, &stored.BodyBytes, &stored.RequestID, &stored.CreatedAt, &stored.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
-		return scanItem(tx.QueryRow("SELECT "+columns+" FROM items WHERE request_id=?", i.RequestID))
+		tx.Rollback()
+		return s.ByRequest(i.RequestID)
 	}
 	if err != nil {
 		return Item{}, err
 	}
+	for _, t := range tags {
+		if _, err := tx.Exec("INSERT INTO item_tags(id,tag) VALUES(?,?)", stored.ID, t); err != nil {
+			return Item{}, err
+		}
+	}
+	stored.Tags = tags
 	if len(images) > 0 {
 		insertFig := tx.Stmt(s.stmts.insertFig)
 		insertIllus := tx.Stmt(s.stmts.insertIllus)
@@ -355,7 +387,7 @@ func (s *Store) SetStatus(id, status string) (Item, error) {
 			s.figCache.clear()
 		}
 	}
-	return i, err
+	return s.labeled1(i, err)
 }
 
 func validHexDigest(digest string) bool {
