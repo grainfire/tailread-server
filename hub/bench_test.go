@@ -246,7 +246,7 @@ func populateSyntheticLibrary(b *testing.B, dir string, count int) *syntheticFix
 	}
 	defer insertItem.Close()
 
-	insertFTS, err := tx.Prepare("INSERT INTO library_fts(item_id,metadata,body) VALUES(?,?,?)")
+	insertFTS, err := tx.Prepare("INSERT INTO library_fts(rowid,item_id,metadata,body) VALUES(?,?,?,?)")
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -346,7 +346,7 @@ func populateSyntheticLibrary(b *testing.B, dir string, count int) *syntheticFix
 		if status != "deleted" {
 			date, _ := time.Parse(time.RFC3339, ts)
 			meta := strings.Join([]string{title, note, sourceURL, agent, ts, date.Format("Jan 2, 2006"), kind}, " ")
-			if _, err := insertFTS.Exec(id, meta, ftsBody); err != nil {
+			if _, err := insertFTS.Exec(i+1, id, meta, ftsBody); err != nil {
 				b.Fatal(err)
 			}
 			if kind == "article" && i%3 == 0 {

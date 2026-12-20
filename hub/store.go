@@ -38,6 +38,7 @@ type storeStmts struct {
 	figure       *sql.Stmt
 	figureExists *sql.Stmt
 	bodyDigest   *sql.Stmt
+	search       *sql.Stmt
 
 	setStatus   *sql.Stmt
 	setPosition *sql.Stmt
@@ -131,10 +132,11 @@ func (s *Store) prepareStatements() error {
 		{s.db, &s.stmts.insertItem, `INSERT INTO items
  (id,kind,title,source_url,source_agent,note,status,body_sha256,body_bytes,request_id,created_at,updated_at)
  VALUES(?,?,?,NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),'inbox',NULLIF(?,''),?,NULLIF(?,''),?,?)
- ON CONFLICT(request_id) DO NOTHING RETURNING ` + columns},
+ ON CONFLICT(request_id) DO NOTHING RETURNING rowid,` + columns},
 		{s.db, &s.stmts.insertFig, "INSERT OR IGNORE INTO figures VALUES(?,?,?)"},
 		{s.db, &s.stmts.insertIllus, "INSERT INTO illustrations VALUES(?,?)"},
-		{s.db, &s.stmts.insertFTS, "INSERT INTO library_fts(item_id,metadata,body) VALUES(?,?,?)"},
+		{s.db, &s.stmts.insertFTS, "INSERT INTO library_fts(rowid,item_id,metadata,body) VALUES(?,?,?,?)"},
+		{s.rdb, &s.stmts.search, "SELECT items.id,kind,title,coalesce(source_url,''),coalesce(source_agent,''),coalesce(note,''),created_at,coalesce(progress,0),library_fts.body FROM library_fts JOIN items ON items.rowid=library_fts.rowid LEFT JOIN positions USING(id) WHERE items.status=? AND library_fts MATCH ? ORDER BY library_fts.rowid DESC"},
 	} {
 		if err := prep(spec.db, spec.dst, spec.query); err != nil {
 			return err
@@ -161,6 +163,7 @@ func (s *Store) Close() error {
 	closeStmt(s.stmts.figure)
 	closeStmt(s.stmts.figureExists)
 	closeStmt(s.stmts.bodyDigest)
+	closeStmt(s.stmts.search)
 	closeStmt(s.stmts.setStatus)
 	closeStmt(s.stmts.setPosition)
 	closeStmt(s.stmts.insertItem)
@@ -256,8 +259,12 @@ func (s *Store) put(i Item, body []byte, images figures) (Item, error) {
 	}
 	defer tx.Rollback()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	stored, err := scanItem(tx.Stmt(s.stmts.insertItem).QueryRow(
-		uuid.NewString(), i.Kind, i.Title, i.SourceURL, i.SourceAgent, i.Note, digest, len(body), i.RequestID, now, now))
+	var rowID int64
+	var stored Item
+	err = tx.Stmt(s.stmts.insertItem).QueryRow(
+		uuid.NewString(), i.Kind, i.Title, i.SourceURL, i.SourceAgent, i.Note, digest, len(body), i.RequestID, now, now).Scan(
+		&rowID, &stored.ID, &stored.Kind, &stored.Title, &stored.SourceURL, &stored.SourceAgent, &stored.Note,
+		&stored.Status, &stored.BodySHA256, &stored.BodyBytes, &stored.RequestID, &stored.CreatedAt, &stored.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return scanItem(tx.QueryRow("SELECT "+columns+" FROM items WHERE request_id=?", i.RequestID))
 	}
@@ -276,7 +283,7 @@ func (s *Store) put(i Item, body []byte, images figures) (Item, error) {
 			}
 		}
 	}
-	if err := s.indexItemStmt(tx, stored, indexed); err != nil {
+	if err := s.indexItemStmt(tx, rowID, stored, indexed); err != nil {
 		return Item{}, err
 	}
 	if err := tx.Commit(); err != nil {
