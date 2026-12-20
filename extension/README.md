@@ -6,9 +6,9 @@ It does not get around paywalls. It never requests the article itself, and it le
 
 ## Install
 
-1. Update your hub to a version that accepts `html` in `POST /v1/items`.
+1. Update your hub to v0.4.0 or newer.
 2. Open `chrome://extensions` and turn on **Developer mode**.
-3. Select **Load unpacked** and choose this `extension` folder. Keep the folder where it is. Chrome loads the extension from it.
+3. Download `tailread-chrome-extension.zip` from the [latest release](https://github.com/grainfire/tailread-server/releases/latest) and unzip it, or use the `extension` folder of a clone. Select **Load unpacked** and choose that folder. Keep the folder where it is. Chrome loads the extension from it.
 4. Open the Tailread popup and select **Settings**. Enter the hub address that `tailread setup -show` prints, such as `https://your-hub.your-tailnet.ts.net`, and select **Save address**.
 5. Allow access when Chrome asks. Wait for "Your hub is ready."
 

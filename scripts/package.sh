@@ -35,6 +35,18 @@ def anonymous(entry):
 for name in ("tailread-client", "tailread-server"):
     with tarfile.open(f"dist/{name}.tar.gz", "w:gz") as archive:
         archive.add(f"{sys.argv[1]}/{name}", name, filter=anonymous)
+
+import os, zipfile
+with zipfile.ZipFile("dist/tailread-chrome-extension.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+    for root, dirs, files in os.walk("extension"):
+        dirs.sort()
+        for file in sorted(files):
+            path = os.path.join(root, file)
+            info = zipfile.ZipInfo(os.path.join("tailread-chrome-extension", os.path.relpath(path, "extension")), (1980, 1, 1, 0, 0, 0))
+            info.external_attr = 0o644 << 16
+            info.compress_type = zipfile.ZIP_DEFLATED
+            with open(path, "rb") as f:
+                archive.writestr(info, f.read())
 PY
 cd dist
-shasum -a 256 tailread-client.tar.gz tailread-server.tar.gz > SHA256SUMS
+shasum -a 256 tailread-client.tar.gz tailread-server.tar.gz tailread-chrome-extension.zip > SHA256SUMS
