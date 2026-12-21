@@ -176,6 +176,83 @@ try {
   assert.equal(await run(`document.querySelector(".all-tags").open`), false);
   passed("every tag in the menu");
 
+  // Actions return to the same place and focus. Undo reverses exactly what changed.
+  const focused = () => run(`(() => { const a = document.activeElement.closest("article"); return [a?.querySelector("h2").innerText ?? "", document.activeElement.className || document.activeElement.title || document.activeElement.innerText.trim()]; })()`);
+  const top = (title) => run(`Math.round(${card(title)}.getBoundingClientRect().top)`);
+  const near = (a, b, what) => assert.ok(Math.abs(a - b) <= 2, `${what}: ${a} and ${b}`);
+  await run(`${card("Journal 10")}.scrollIntoView({ block: "center" })`);
+  let at = await top("Journal 10");
+  await leave(() => run(`${card("Journal 10")}.querySelector(".fav").click()`));
+  near(await top("Journal 10"), at, "star");
+  assert.deepEqual(await focused(), ["Journal 10", "fav"]);
+  await run(`${card("Journal 10")}.querySelector("summary").click(); ${card("Journal 10")}.querySelector("textarea").value = "New note"`);
+  at = await top("Journal 10");
+  await leave(() => run(`${card("Journal 10")}.querySelector("[name=note] ~ .row button").click()`));
+  near(await top("Journal 10"), at, "note");
+  assert.match((await focused())[1], /^Edit note/);
+  assert.equal(dialogs.length, 1, "saving a note must not warn");
+  passed("stars and notes return to the same place");
+
+  at = await top("Journal 10");
+  await leave(() => run(`${card("Journal 10")}.querySelector(".move button").click()`));
+  assert.deepEqual(await focused(), ["Journal 9", "Archive"]);
+  near(await top("Journal 9"), at, "archive");
+  await until("the message", () => text(".notice p"));
+  assert.equal(await text(".notice p"), "1 item archived.");
+  assert.equal(await run("location.search"), "");
+  await leave(() => run(`document.querySelector(".notice button").click()`));
+  assert.equal((await state("Journal 10")).status, "inbox");
+  assert.deepEqual(await focused(), ["Journal 10", "Archive"]);
+  passed("archive and Undo");
+
+  await open("/library?tag=fifth");
+  await api("POST", `/v1/items/${id("Journal 15")}/archive`, { archived: true }); // changed elsewhere meanwhile
+  await run(`${box("Journal 25")}.click(); ${box("Journal 15")}.click(); ${box("Journal 5")}.click()`);
+  await leave(() => run(`document.querySelector("#bulk > [value=archive]").click()`));
+  await until("the message", () => text(".notice p"));
+  assert.equal(await text(".notice p"), "2 items archived.");
+  assert.deepEqual(await run(`[location.search, document.activeElement.className]`), ["?tag=fifth", "pick"]);
+  await leave(() => run(`document.querySelector(".notice button").click()`));
+  assert.deepEqual([(await state("Journal 25")).status, (await state("Journal 15")).status, (await state("Journal 5")).status], ["inbox", "archived", "inbox"]);
+  await until("the message", () => text(".notice p"));
+  assert.equal(await run("location.search"), "?tag=fifth");
+  passed("bulk archive and Undo", await text(".notice p"));
+
+  // The reader goes back to the same search, filter and tab.
+  await open("/library?q=journal&tag=fifth&view=archived");
+  await leave(() => run(`document.querySelector("h2 a").click()`));
+  assert.equal(await run("location.pathname"), `/read/${id("Journal 15")}`);
+  await leave(() => run(`document.querySelector(".fav").click()`));
+  await leave(() => run(`document.querySelector(".tools a").click()`));
+  assert.deepEqual(await run(`["q", "tag", "view"].map((k) => new URL(location.href).searchParams.get(k))`), ["journal", "fifth", "archived"]);
+  assert.equal(await run("location.hash"), `#item-${id("Journal 15")}`);
+  passed("reader returns to the same list");
+
+  // Without JavaScript the same forms, links and menus work.
+  await page.send("Emulation.setScriptExecutionDisabled", { value: true });
+  const click = async (selector) => {
+    const { root } = await page.send("DOM.getDocument");
+    const { nodeId } = await page.send("DOM.querySelector", { nodeId: root.nodeId, selector });
+    await page.send("DOM.scrollIntoViewIfNeeded", { nodeId });
+    const { model } = await page.send("DOM.getBoxModel", { nodeId });
+    const [x, y] = [(model.content[0] + model.content[4]) / 2, (model.content[1] + model.content[5]) / 2];
+    for (const kind of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type: kind, x, y, button: "left", clickCount: 1 });
+  };
+  await page.send("Page.navigate", { url: `${base}/library` });
+  await until("the plain page", () => run(`document.readyState === "complete" && location.pathname === "/library"`));
+  await click(".all-tags summary");
+  assert.equal(await run(`document.querySelector(".all-tags .panel").checkVisibility()`), true);
+  await click(".all-tags summary");
+  await click(`#item-${id("Journal 28")} .pick`);
+  assert.equal(await run(`document.querySelector("#bulk").checkVisibility()`), true);
+  await click("#bulk > [value=archive]");
+  await until("the message", () => text(".notice p"));
+  assert.equal((await state("Journal 28")).status, "archived");
+  await click(".notice button");
+  await until("Undo", async () => (await state("Journal 28")).status === "inbox");
+  await page.send("Emulation.setScriptExecutionDisabled", { value: false });
+  passed("tags, selection and Undo without JavaScript");
+
   // Errors are pages with a way back.
   await open("/read/missing");
   assert.equal(await text("h1"), "Item unavailable");

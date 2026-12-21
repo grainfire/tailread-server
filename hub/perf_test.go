@@ -186,7 +186,7 @@ func TestDirectRenderEscapesXSS(t *testing.T) {
 
 	// Reader rendering check.
 	var rBuf bytes.Buffer
-	renderReaderPage(&rBuf, items[0].Item, 4200, "<p>Safe body</p>", 5)
+	renderReaderPage(&rBuf, items[0].Item, 4200, "<p>Safe body</p>", 5, "")
 	if !strings.Contains(rBuf.String(), `data-position="4200"`) || !strings.Contains(rBuf.String(), "5 min read") || strings.Contains(rBuf.String(), "<script>") {
 		t.Fatalf("unexpected reader HTML: %s", rBuf.String())
 	}

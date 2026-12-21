@@ -32,7 +32,7 @@
 - `GET /v1/items/{id}` — One item's metadata, including a deletion tombstone.
 - `PATCH /v1/items/{id}` — Set, replace or clear the item's note.
 - `GET /v1/items/{id}/text` — Readable text for agents: an article's Markdown or a PDF's extracted text layer (empty when the PDF has none).
-- `GET /v1/search` — Search or list inbox and archived items, newest first.
+- `GET /v1/search` — Search or list inbox and archived items, newest first. There is no relevance ranking.
 - `GET /v1/tags` — Tags on inbox and archived items with counts.
 - `POST /v1/items/{id}/tags` — Add, remove or replace tags.
 - `POST /v1/items/{id}/favorite` — Idempotent favorite (also supports unfavorite).
@@ -70,8 +70,15 @@
 ### Search and reading for agents
 
 - `GET /v1/search` takes `q` (optional full-text query with the library's prefix matching), `status` (`inbox`, `archived` or `all`, the default), `tag` (repeat or separate with commas; items must have every tag), `favorite=true`, `since` and `until` (`YYYY-MM-DD` in UTC or RFC 3339; `until` includes that day) and `limit` (1 to 100, default 20). It returns `{"items":[...],"total":n}`. Each item has the usual fields, `progress` (reading position, 0 to 10000) and, for body matches, a plain-text `excerpt`. `total` counts every match before `limit`.
+- Order differs by client. `/v1/search` and the CLI always list the newest item first. The web library lists items whose title has every search word first, then the rest, each part newest first.
 - `GET /v1/items/{id}/text` returns `text/plain; charset=utf-8`. Link-only and deleted items return 404.
 - These routes only read. Like every route, they require the owner identity. Writes go through `CrossOriginProtection`.
+
+### Web library
+
+- `/library` and `/read/{id}` are pages for people, not an API. When a request there fails and its `Accept` header includes `text/html`, the hub answers with a page and a way back, using the same status code as the JSON error. `/v1` routes always answer with JSON errors, except that opening a missing PDF as a browser document shows the page. The identity check always answers with JSON.
+- `back` in a form or a reader address is accepted only for `/library` and `/read/{id}`, and is rebuilt from its parts.
+- `notice` in an address is a random key for a confirmation kept in memory. Undo reverses only the items that action changed, and works once.
 
 ## Offline Sync Contract (All Clients)
 1. Sync manifest on launch, foreground, and pull-to-refresh.

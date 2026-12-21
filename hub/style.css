@@ -1164,3 +1164,55 @@ a.button:hover {
 .field input[aria-invalid] {
   border-color: var(--bad);
 }
+article {
+  scroll-margin-top: 12px;
+}
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 18px auto 0;
+  padding: 6px 6px 6px 18px;
+  background: var(--raised);
+  border: 1px solid var(--control);
+  border-radius: 28px;
+  box-shadow: var(--shadow);
+  font-size: 15px;
+}
+.notice p {
+  margin: 0;
+  min-height: 1.5em;
+}
+.notice form {
+  margin-left: 6px;
+}
+.notice button,
+.notice .dismiss {
+  border-color: transparent;
+  background: transparent;
+  color: var(--blue);
+  font-weight: 600;
+}
+.notice .dismiss {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  color: var(--muted);
+}
+.notice button:hover,
+.notice .dismiss:hover {
+  background: var(--hover);
+}
+.reader .notice {
+  font-family: system-ui, sans-serif;
+}
+html:has(.notice) {
+  scroll-padding-bottom: 90px;
+}
+html:has(.notice):has(.pick:checked) {
+  scroll-padding-bottom: 170px;
+}

@@ -32,7 +32,7 @@ Give the user a clickable link: for articles, the hub address from `tailread set
 
 When the user asks what they saved, or asks a question their saved items may answer, search the library before answering.
 
-- `tailread search QUERY` runs a full-text search over titles, notes, tags, article text and PDF text. Every word must match, and each word also matches longer words that start with it. Start with two or three distinctive words. If nothing matches, try fewer words, synonyms or a single tag.
+- `tailread search QUERY` runs a full-text search over titles, notes, tags, article text and PDF text. Every word must match, and each word also matches longer words that start with it. Start with two or three distinctive words. Results are newest first, not ranked by relevance, so check titles and passages before you pick one. If nothing matches, try fewer words, synonyms or a single tag.
 - `tailread list` shows recent items. Use it for "what did I save this week", or with filters and no topic.
 - `tailread read ID` prints one item's text as Markdown, after its title, link, saved date, tags and note. Read an item before you state what it says.
 - A note is the user's own reason for saving an item. Use it to pick which items matter for a question, and mention it when it explains why the user saved something. Keep the note apart from what the item itself says.

@@ -176,6 +176,7 @@ func Handler(s *Store, login string) http.Handler {
 	mux.HandleFunc("GET /v1/search", s.search)
 	mux.HandleFunc("GET /v1/tags", s.tags)
 	mux.HandleFunc("POST /library/bulk", s.libraryBulk)
+	mux.HandleFunc("POST /library/undo", s.undo)
 	protected := withErrorPages(http.NewCrossOriginProtection().Handler(mux))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")

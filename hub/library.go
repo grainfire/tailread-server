@@ -2,11 +2,11 @@ package hub
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"embed"
 	"encoding/hex"
-	"errors"
 	"golang.org/x/net/html"
 	"html/template"
 	"net/http"
@@ -61,12 +61,17 @@ func (s *Store) library(w http.ResponseWriter, r *http.Request) {
 	}
 	f.Since, f.Until = time.Time{}, time.Time{}
 	view := libraryView{Status: status, Query: q, Partial: partial, Filter: f}
+	note, noted := s.notices.get(r.URL.Query().Get("notice"))
 
 	if q == "" && !f.active() {
 		itemsVer := s.itemsVer.Load()
 		posVer := s.posVer.Load()
 		key := libCacheKey{status: status, partial: partial}
 		if ent := s.libCache.get(key, itemsVer, posVer); ent != nil {
+			if noted {
+				serveNoticed(w, r, ent.raw, note, view.here())
+				return
+			}
 			var gz []byte
 			if len(ent.raw) >= 512 && acceptsGzip(r) {
 				s.libCache.mu.Lock()
@@ -133,6 +138,10 @@ func (s *Store) library(w http.ResponseWriter, r *http.Request) {
 		if s.itemsVer.Load() == itemsVer && s.posVer.Load() == posVer {
 			s.libCache.set(key, ent)
 		}
+		if noted {
+			serveNoticed(w, r, raw, note, view.here())
+			return
+		}
 		serveHTMLBytes(w, r, ent.raw, ent.gzip, ent.etag)
 		return
 	}
@@ -140,6 +149,9 @@ func (s *Store) library(w http.ResponseWriter, r *http.Request) {
 	items, err := s.labeled(r.Context(), status, q, f)
 	if failed(w, err) {
 		return
+	}
+	if q != "" {
+		titlesFirst(items, q)
 	}
 	if view.Tags, err = s.TagCounts(r.Context()); failed(w, err) {
 		return
@@ -149,6 +161,26 @@ func (s *Store) library(w http.ResponseWriter, r *http.Request) {
 	defer putRenderBuf(buf)
 	view.Items = items
 	renderLibraryView(buf, view)
+	if noted {
+		serveNoticed(w, r, buf.Bytes(), note, view.here())
+		return
+	}
+	serveHTMLBytes(w, r, buf.Bytes(), nil, "")
+}
+
+// serveNoticed adds a notice to a rendered page, which may be the shared cached copy.
+func serveNoticed(w http.ResponseWriter, r *http.Request, raw []byte, n notice, back string) {
+	at := bytes.Index(raw, []byte(htmlDock))
+	if at < 0 {
+		serveHTMLBytes(w, r, raw, nil, "")
+		return
+	}
+	at += len(htmlDock)
+	buf := getRenderBuf(len(raw) + 1024)
+	defer putRenderBuf(buf)
+	buf.Write(raw[:at])
+	writeNotice(buf, n, back)
+	buf.Write(raw[at:])
 	serveHTMLBytes(w, r, buf.Bytes(), nil, "")
 }
 
@@ -186,7 +218,12 @@ func (s *Store) reader(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "article unavailable")
 		return
 	}
-	etag := readerETag(i, position)
+	list := safeList(r.URL.Query().Get("back"))
+	note, noted := s.notices.get(r.URL.Query().Get("notice"))
+	etag := readerETag(i, position, list)
+	if noted {
+		etag = ""
+	}
 	if matchETag(r.Header.Get("If-None-Match"), etag) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy", htmlCSP)
@@ -216,53 +253,89 @@ func (s *Store) reader(w http.ResponseWriter, r *http.Request) {
 	}
 	buf := getRenderBuf(len(bodyHTML) + 2048)
 	defer putRenderBuf(buf)
-	renderReaderPage(buf, i, position, bodyHTML, minutes)
+	renderReaderPage(buf, i, position, bodyHTML, minutes, list)
+	if noted {
+		serveNoticed(w, r, buf.Bytes(), note, readerLink(i.ID, list))
+		return
+	}
 	serveHTMLBytes(w, r, buf.Bytes(), nil, etag)
 }
 
 func (s *Store) move(w http.ResponseWriter, r *http.Request) {
-	limit := int64(4 << 10)
-	if r.PathValue("action") == "note" {
-		limit = 64 << 10
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	id, action := r.PathValue("id"), r.PathValue("action")
+	// A form that failed to parse must not clear the note.
+	if err := r.ParseForm(); err != nil {
+		badInput(w, err)
+		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, limit)
-	back := "/library"
-	var err error
-	switch action := r.PathValue("action"); action {
+	fallback := "/library"
+	if action == actRestore {
+		fallback = "/library?view=archived"
+	}
+	back := safeBack(r.PostForm.Get("back"), fallback)
+	var done notice
+	var show bool
+	switch action {
 	case "note":
-		// A form that failed to parse must not clear the note.
-		if err := r.ParseForm(); err != nil {
-			badInput(w, err)
-			return
-		}
 		note := r.PostForm.Get("note")
 		if r.PostForm.Has("clear") {
 			note = ""
 		}
-		if _, err = s.SetNote(r.Context(), r.PathValue("id"), note); err != nil {
-			var input inputError
-			if errors.As(err, &input) {
-				fail(w, 400, err.Error())
-				return
+		before, err := s.Get(id)
+		if failed(w, err) {
+			return
+		}
+		after, err := s.SetNote(r.Context(), id, note)
+		if err != nil {
+			labelError(w, err)
+			return
+		}
+		if before.Note != "" && after.Note == "" && after.Status != "deleted" {
+			done, show = notice{text: "Note removed."}, true
+			// Notes from old versions can be too long to save again.
+			if _, err := normalizeNote(before.Note); err == nil {
+				done.undo, done.ids, done.note = "note", []string{id}, before.Note
 			}
 		}
-	case "archive":
-		_, err = s.SetStatus(r.PathValue("id"), "archived")
-	case "restore":
-		back += "?view=archived"
-		_, err = s.SetStatus(r.PathValue("id"), "inbox")
-	case actFavorite, actUnfavorite:
-		var missing []string
-		if _, missing, err = s.Apply(r.Context(), []string{r.PathValue("id")}, action, nil); err == nil && len(missing) > 0 {
+	case actArchive, actRestore, actFavorite, actUnfavorite:
+		// The item leaves this list, so return to its neighbor.
+		if page, own := strings.CutSuffix(back, "#item-"+id); own && action != actFavorite && action != actUnfavorite {
+			next, err := s.neighbor(r.Context(), id)
+			if failed(w, err) {
+				return
+			}
+			back = page
+			if next != "" {
+				back += "#item-" + next
+			}
+		}
+		changed, missing, err := s.apply(r.Context(), []string{id}, action, nil)
+		if err == nil && len(missing) > 0 {
 			err = sql.ErrNoRows
 		}
+		if failed(w, err) {
+			return
+		}
+		done, show = changeNotice(action, changed, back)
 	default:
 		http.NotFound(w, r)
 		return
 	}
-	if !failed(w, err) {
-		http.Redirect(w, r, safeBack(r.FormValue("back"), back), http.StatusSeeOther)
+	if show {
+		back = withNotice(back, s.notices.add(done))
 	}
+	http.Redirect(w, r, back, http.StatusSeeOther)
+}
+
+// neighbor returns the item after id in its list, or the one before it at the end.
+func (s *Store) neighbor(ctx context.Context, id string) (string, error) {
+	var next sql.NullString
+	err := s.rdb.QueryRowContext(ctx, `SELECT coalesce(
+ (SELECT id FROM items WHERE status=x.status AND rowid<x.rowid ORDER BY rowid DESC LIMIT 1),
+ (SELECT id FROM items WHERE status=x.status AND rowid>x.rowid ORDER BY rowid LIMIT 1))
+ FROM (SELECT rowid,status FROM items WHERE id=?) x`, id).Scan(&next)
+	return next.String, err
 }
 
 // Earlier captures separated paragraphs with blank lines but omitted heading and code markup.

@@ -261,23 +261,53 @@ func (s *Store) search(w http.ResponseWriter, r *http.Request) {
 	}{items, total})
 }
 
-// safeBack keeps redirects on the library or a reader page.
+// safeBack keeps redirects and links on the library or a reader page. It rebuilds the address
+// from its parts, so nothing else in raw survives.
 func safeBack(raw, fallback string) string {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil {
 		return fallback
 	}
+	q := u.Query()
 	id, reader := strings.CutPrefix(u.Path, "/read/")
 	if reader && id != "" && !strings.ContainsAny(id, "/\\") {
-		return "/read/" + url.PathEscape(id)
+		return readerLink(id, safeList(q.Get("back")))
 	}
 	if u.Path != "/library" {
 		return fallback
 	}
-	if u.RawQuery == "" {
-		return "/library"
+	q.Del("notice")
+	q.Del("partial")
+	back := "/library"
+	if len(q) > 0 {
+		back += "?" + q.Encode()
 	}
-	return "/library?" + u.Query().Encode()
+	if id, ok := strings.CutPrefix(u.Fragment, "item-"); ok && id != "" && !strings.ContainsFunc(id, notItemID) {
+		back += "#item-" + id
+	}
+	return back
+}
+
+func notItemID(r rune) bool {
+	return r != '-' && (r < '0' || r > '9') && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z')
+}
+
+// safeList returns a library address without its position, or "" when raw is anything else.
+func safeList(raw string) string {
+	if !strings.HasPrefix(raw, "/library") {
+		return ""
+	}
+	back, _, _ := strings.Cut(safeBack(raw, ""), "#")
+	return back
+}
+
+// readerLink opens an article and remembers the list it came from.
+func readerLink(id, list string) string {
+	link := "/read/" + url.PathEscape(id)
+	if list != "" && list != "/library" {
+		link += "?back=" + url.QueryEscape(list)
+	}
+	return link
 }
 
 func (s *Store) libraryBulk(w http.ResponseWriter, r *http.Request) {
@@ -305,9 +335,13 @@ func (s *Store) libraryBulk(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if _, _, err := s.Apply(r.Context(), ids, action, tags); err != nil {
+	changed, _, err := s.apply(r.Context(), ids, action, tags)
+	if err != nil {
 		labelError(w, err)
 		return
+	}
+	if n, ok := changeNotice(action, changed, back); ok {
+		back = withNotice(back, s.notices.add(n))
 	}
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }

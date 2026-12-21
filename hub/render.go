@@ -38,6 +38,7 @@ const (
 </svg>`
 	htmlTheme = `<button type="button" class="theme" aria-label="Toggle dark mode" title="Toggle dark mode"><svg class="moon" viewBox="0 0 24 24"><path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z"/></svg><svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M18.7 5.3l-1.4 1.4M6.7 17.3l-1.4 1.4"/></svg></button>`
 	htmlLogo  = `<a class="logo" href="/library"><svg viewBox="0 0 36 36" aria-hidden="true"><path fill="currentColor" stroke="none" d="M2 6q9 0 14 5v21Q11 27 2 27zm32 0q-9 0-15 5v21q6-5 15-5z"/><path class="lines" d="M6 12l6 2m-6 4 6 2m12-6 6-2"/></svg>Tailread</a>`
+	htmlDock  = `<div class="dock">` // notices go in here
 	htmlBar   = `<header><div class="bar">` + htmlLogo + htmlTheme + `</div></header>`
 )
 
@@ -267,10 +268,6 @@ func parseDigits4(s string) (int, bool) {
 	return hi*100 + lo, true
 }
 
-func writeMoveForm(buf *bytes.Buffer, i Item) {
-	writeMoveFormBack(buf, i, "")
-}
-
 func writeBack(buf *bytes.Buffer, back string) {
 	if back != "" {
 		buf.WriteString(`<input type="hidden" name="back" value="`)
@@ -279,8 +276,8 @@ func writeBack(buf *bytes.Buffer, back string) {
 	}
 }
 
-func writeMoveFormBack(buf *bytes.Buffer, i Item, back string) {
-	buf.WriteString(`<form method="post" action="/library/`)
+func writeMoveForm(buf *bytes.Buffer, i Item, back string) {
+	buf.WriteString(`<form class="move" method="post" action="/library/`)
 	writeEscapedHTML(buf, i.ID)
 	if i.Status == "inbox" {
 		buf.WriteString(`/archive">` + "\n")
@@ -561,11 +558,21 @@ func renderLibraryResults(buf *bytes.Buffer, v libraryView) {
 		return
 	}
 
-	back := v.here()
+	// Each form returns to its card, or to the next one when the item leaves this list.
+	here := v.here()
 	for idx := range items {
 		it := &items[idx]
+		back := here + "#item-" + it.ID
+		next := here
+		if idx+1 < len(items) {
+			next += "#item-" + items[idx+1].ID
+		} else if idx > 0 {
+			next += "#item-" + items[idx-1].ID
+		}
 		source, title := displaySourceAndTitle(it.Item)
-		buf.WriteString("<article>\n<label class=\"check\"><input class=\"pick\" type=\"checkbox\" form=\"bulk\" name=\"id\" value=\"")
+		buf.WriteString("<article id=\"item-")
+		writeEscapedHTML(buf, it.ID)
+		buf.WriteString("\">\n<label class=\"check\"><input class=\"pick\" type=\"checkbox\" form=\"bulk\" name=\"id\" value=\"")
 		writeEscapedHTML(buf, it.ID)
 		buf.WriteString(`" aria-label="Select `)
 		writeEscapedHTML(buf, title)
@@ -588,8 +595,7 @@ func renderLibraryResults(buf *bytes.Buffer, v libraryView) {
 		buf.WriteString("</div>\n<h2><a href=\"")
 		switch it.Kind {
 		case "article":
-			buf.WriteString("/read/")
-			writeEscapedHTML(buf, it.ID)
+			writeEscapedHTML(buf, readerLink(it.ID, here))
 		case "pdf":
 			buf.WriteString("/v1/items/")
 			writeEscapedHTML(buf, it.ID)
@@ -614,8 +620,11 @@ func renderLibraryResults(buf *bytes.Buffer, v libraryView) {
 		writeNoteEditor(buf, it.Item, back)
 		buf.WriteString(`</div>`)
 		buf.WriteString("\n</div><div class=\"actions\">")
+		if it.Favorite && v.Filter.Favorite {
+			back = next
+		}
 		writeFavoriteForm(buf, it.Item, back)
-		writeMoveFormBack(buf, it.Item, back)
+		writeMoveForm(buf, it.Item, next)
 		buf.WriteString("</div>\n</article>\n")
 	}
 }
@@ -630,7 +639,7 @@ const (
 func writeBulkForm(buf *bytes.Buffer, v libraryView) {
 	// Tags come first so that Enter in the tag field adds a tag. The menu is open without
 	// JavaScript. ui.js closes it on phones, and wide screens show its content in the bar.
-	buf.WriteString(`<div class="dock"><form id="bulk" class="bulk" method="post" action="/library/bulk" aria-label="Selected items" autocomplete="off" tabindex="-1">`)
+	buf.WriteString(htmlDock + `<form id="bulk" class="bulk" method="post" action="/library/bulk" aria-label="Selected items" autocomplete="off" tabindex="-1">`)
 	writeBack(buf, v.here())
 	buf.WriteString(`<output id="picked">Selected</output>` +
 		`<details class="more" open><summary>More</summary><div class="extra">` +
@@ -683,26 +692,32 @@ func renderLibraryView(buf *bytes.Buffer, v libraryView) {
 	buf.WriteString("\n<footer><a class=\"connect-link\" href=\"/connect\">Connect a device</a></footer></main></body></html>")
 }
 
-func renderReaderPage(buf *bytes.Buffer, i Item, position int, bodyHTML string, minutes int) {
+func renderReaderPage(buf *bytes.Buffer, i Item, position int, bodyHTML string, minutes int, list string) {
 	var numBuf [20]byte
 	source, title := displaySourceAndTitle(i)
 	buf.WriteString(htmlHeadPrefix)
 	writeEscapedHTML(buf, i.Title)
 	buf.WriteString(htmlHeadSuffix)
-	buf.WriteString("\n<header class=\"tools\"><div class=\"bar\">\n<a href=\"/library")
-	if i.Status == "archived" {
-		buf.WriteString("?view=archived")
+	buf.WriteString("\n<header class=\"tools\"><div class=\"bar\">\n<a href=\"")
+	here := readerLink(i.ID, list)
+	if list == "" {
+		list = "/library"
+		if i.Status == "archived" {
+			list += "?view=archived"
+		}
 	}
+	back := list + "#item-" + i.ID
+	writeEscapedHTML(buf, back)
 	buf.WriteString(`"><svg viewBox="0 0 24 24"><path d="M21 12H3m8-8-8 8 8 8"/></svg>`)
-	if i.Status == "archived" {
+	if u, _ := url.Parse(list); u.Query().Get("view") == "archived" {
 		buf.WriteString("Archive")
 	} else {
 		buf.WriteString("Inbox")
 	}
 	buf.WriteString("</a>\n<button id=\"size\" aria-label=\"Change text size\" title=\"Change text size\">Aa</button>\n")
 	buf.WriteString(htmlTheme)
-	writeFavoriteForm(buf, i, "/read/"+i.ID)
-	writeMoveForm(buf, i)
+	writeFavoriteForm(buf, i, here)
+	writeMoveForm(buf, i, back)
 	buf.WriteString("</div><progress max=\"100\" value=\"0\" aria-label=\"Reading progress\"></progress></header>\n<main class=\"reader\" data-position=\"")
 	buf.Write(strconv.AppendInt(numBuf[:0], int64(position), 10))
 	buf.WriteString("\">\n<div class=\"byline\">")
@@ -724,12 +739,12 @@ func renderReaderPage(buf *bytes.Buffer, i Item, position int, bodyHTML string, 
 	writeEscapedHTML(buf, title)
 	buf.WriteString("</h1>\n")
 	writeNote(buf, i.Note)
-	writeNoteEditor(buf, i, "/read/"+i.ID)
+	writeNoteEditor(buf, i, here)
 	buf.WriteString("\n<div class=\"prose\">")
 	buf.WriteString(bodyHTML)
 	buf.WriteString("</div>\n<footer>")
-	writeMoveForm(buf, i)
-	buf.WriteString("</footer>\n</main>\n<dialog id=\"viewer\" aria-label=\"Enlarged figure\">\n<div class=\"controls\"><button id=\"zoom\" type=\"button\">Zoom in</button><button id=\"dismiss\" type=\"button\" autofocus>Close</button></div>\n<div class=\"canvas\" tabindex=\"0\"><img alt=\"\"></div>\n<p id=\"caption\"></p>\n</dialog></body></html>")
+	writeMoveForm(buf, i, back)
+	buf.WriteString("</footer>\n" + htmlDock + "</div></main>\n<dialog id=\"viewer\" aria-label=\"Enlarged figure\">\n<div class=\"controls\"><button id=\"zoom\" type=\"button\">Zoom in</button><button id=\"dismiss\" type=\"button\" autofocus>Close</button></div>\n<div class=\"canvas\" tabindex=\"0\"><img alt=\"\"></div>\n<p id=\"caption\"></p>\n</dialog></body></html>")
 }
 
 // countWords counts whitespace-delimited words in data without allocating.
@@ -762,7 +777,7 @@ func countWords(data []byte) int {
 }
 
 // readerETag builds a strong ETag for a rendered reader page without touching disk.
-func readerETag(i Item, position int) string {
+func readerETag(i Item, position int, list string) string {
 	h := sha256.New()
 	h.Write([]byte(i.BodySHA256))
 	h.Write([]byte{0})
@@ -780,6 +795,8 @@ func readerETag(i Item, position int) string {
 	h.Write([]byte(strconv.FormatBool(i.Favorite)))
 	h.Write([]byte{0})
 	h.Write([]byte(i.Note))
+	h.Write([]byte{0})
+	h.Write([]byte(list))
 	for _, t := range i.Tags {
 		h.Write([]byte{0})
 		h.Write([]byte(t))

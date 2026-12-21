@@ -33,6 +33,8 @@ type Store struct {
 	libCache  *libraryCache
 	manCache  *manifestCache
 	figCache  *figureCache
+
+	notices noticeList
 }
 
 type storeStmts struct {

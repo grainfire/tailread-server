@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -257,6 +258,23 @@ func (s *Store) results(ctx context.Context, status, q string) ([]result, error)
 		out = append(out, x)
 	}
 	return out, rows.Err()
+}
+
+// titlesFirst moves items whose title has every search word to the front. Order within each part
+// stays the same.
+func titlesFirst(items []result, q string) {
+	terms := words.FindAllString(strings.ToLower(q), 24)
+	inTitle := make([]result, 0, len(items))
+	rest := make([]result, 0, len(items))
+	for _, x := range items {
+		_, title := displaySourceAndTitle(x.Item)
+		if slices.ContainsFunc(terms, func(t string) bool { return findTermPrefix(title, t, isASCII(t)) < 0 }) {
+			rest = append(rest, x)
+		} else {
+			inTitle = append(inTitle, x)
+		}
+	}
+	copy(items[copy(items, inTitle):], rest)
 }
 
 func (s *Store) position(w http.ResponseWriter, r *http.Request) {

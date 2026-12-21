@@ -25,7 +25,72 @@ document.addEventListener("DOMContentLoaded", () => {
   else if (document.querySelector("#viewer")) setupReader();
   else setupCopy();
   protectDrafts();
+  setupNotice();
+  keepPlace();
 });
+
+function setupNotice() {
+  const notice = document.querySelector(".notice");
+  const url = new URL(location.href);
+  if (url.searchParams.has("notice")) {
+    url.searchParams.delete("notice");
+    history.replaceState(history.state, "", url);
+  }
+  if (!notice) return;
+  // Screen readers announce a status only when it changes after loading.
+  const line = notice.querySelector("p");
+  const text = line.textContent;
+  line.textContent = "";
+  setTimeout(() => (line.textContent = text), 100);
+  notice.querySelector(".dismiss").onclick = (event) => {
+    event.preventDefault();
+    notice.remove();
+  };
+}
+
+// Forms reload the page. Put the item back where it was on the screen and focus the same
+// control, or the same control on the next item when this one left the list.
+function keepPlace() {
+  document.addEventListener("submit", (event) => {
+    const form = event.target;
+    if (event.defaultPrevented || form.method !== "post") return;
+    const article = form.matches(".bulk")
+        ? document.querySelector("article:has(.pick:checked)")
+        : form.closest("article");
+    const control = form.closest(".annotate")
+      ? ".annotate summary"
+      : form.querySelector(".fav")
+        ? ".fav"
+        : form.matches(".bulk")
+          ? ".pick"
+          : ".move button";
+    sessionStorage.setItem(
+      "place",
+      JSON.stringify({
+        control,
+        top: article?.getBoundingClientRect().top,
+        ring: !!form.querySelector(":focus-visible"),
+      }),
+    );
+  });
+  const place = JSON.parse(sessionStorage.getItem("place"));
+  sessionStorage.removeItem("place");
+  if (!place) return;
+  const restore = () => {
+    const list = document.querySelector(".list");
+    const item =
+      location.hash.startsWith("#item-") &&
+      document.getElementById(location.hash.slice(1));
+    if (item && place.top !== undefined)
+      scrollBy(0, item.getBoundingClientRect().top - place.top);
+    const target =
+      (list ? item : document)?.querySelector?.(place.control) ??
+      document.querySelector(".notice");
+    target?.focus({ preventScroll: true, focusVisible: place.ring });
+  };
+  if (document.readyState === "complete") restore();
+  else addEventListener("load", () => requestAnimationFrame(restore));
+}
 
 // Note editors whose text is not saved yet.
 const drafts = () =>
@@ -194,8 +259,19 @@ function setupBulk(form) {
     complain("");
     setTimeout(update);
   });
-  form.addEventListener("submit", () => {
-    form.elements.back.value = location.pathname + location.search;
+  form.addEventListener("submit", (event) => {
+    // Return to the first item that stays in the list.
+    const button = event.submitter?.value;
+    const leaves = button === "archive" || button === "restore";
+    const cards = [...document.querySelectorAll("article")];
+    const picked = (card) => card.querySelector(".pick").checked;
+    const first = cards.findIndex(picked);
+    const next = leaves
+      ? (cards.slice(first).find((card) => !picked(card)) ??
+        cards.slice(0, first).findLast((card) => !picked(card)))
+      : cards[first];
+    form.elements.back.value =
+      location.pathname + location.search + (next ? "#" + next.id : "");
   });
   function complain(text) {
     problem.textContent = text;

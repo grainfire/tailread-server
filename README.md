@@ -35,7 +35,7 @@ Tailread is one small Go program that builds on the Tailscale network you alread
 - **Save from anywhere.** Send a URL, Markdown, plain text, or a PDF from the command line.
 - **Made for agents.** The included [skill](skill/SKILL.md) teaches coding agents to save things for you, tag them, and answer questions from what you saved. Retries do not create duplicates.
 - **Clean articles.** Tailread extracts the text of a web page and keeps links, tables, code, and figures where it can.
-- **Full-text search.** Search your inbox or archive, including text inside PDFs.
+- **Full-text search.** Search your inbox or archive, including text inside PDFs. The web library shows title matches first.
 - **Notes.** Attach a short note when you save, such as why it matters. Notes show on each card and at the top of the reader, you can edit them in the library, and search finds them.
 - **Tags and favorites.** Tag and star items, filter by them, and select several items to tag, favorite, or archive at once.
 - **Comfortable reading.** Use dark mode, adjustable text, and zoomable figures. Your place in an article syncs between devices.
@@ -131,7 +131,7 @@ Ask an agent: "What have I saved about COPD deals?" It searches your library, re
 
 Notes appear in `list`, `search`, and `read` output, and in `-json` as `note`. Searching for words in a note finds the item.
 
-In the web library, a note appears on its card and in full at the top of the reader. Select **Add note** or **Edit note** on a card or in the reader to change it. Select the star to mark a favorite, and select a tag or **Favorites** to filter. Check the box beside several items to tag, favorite, or archive them together.
+In the web library, a note appears on its card and in full at the top of the reader. Select **Add note** or **Edit note** on a card or in the reader to change it. Select the star to mark a favorite, and select a tag or **Favorites** to filter. **All tags** lists every tag. Check the box beside several items to tag, favorite, or archive them together. Archiving and restoring show a message with **Undo**.
 
 Pages that block access or need a subscription may be saved as a link only. The [hub guide](docs/hub.md) lists size limits and other details.
 
@@ -187,10 +187,12 @@ go test -race ./...
 go vet ./...
 python3 scripts/smoke.py
 python3 scripts/test_install_hub.py
+node scripts/library_e2e.mjs
+node scripts/extension_e2e.mjs
 scripts/package.sh
 ```
 
-The last command builds the release archives and checksums in `dist/`.
+The two Node scripts need Node 22 or newer and Chrome. They use a throwaway Chrome profile and made-up pages. The last command builds the release archives and checksums in `dist/`.
 
 - [Hub guide](docs/hub.md): local development, installation, upgrades, and removal
 - [Spec](SPEC.md): HTTP API, data model, and sync rules

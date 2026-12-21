@@ -210,6 +210,28 @@ const errBadAction = inputError("unknown action")
 // Apply runs one action over many items in a single transaction. Missing IDs are
 // reported, deleted items are returned unchanged, and unchanged items keep updated_at.
 func (s *Store) Apply(ctx context.Context, ids []string, action string, rawTags []string) (items []Item, missing []string, err error) {
+	_, missing, err = s.apply(ctx, ids, action, rawTags)
+	if err != nil {
+		return nil, nil, err
+	}
+	items = make([]Item, 0, len(ids))
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if seen[id] || slices.Contains(missing, id) {
+			continue
+		}
+		seen[id] = true
+		i, err := s.Get(id)
+		if err != nil {
+			return nil, nil, err
+		}
+		items = append(items, i)
+	}
+	return items, missing, nil
+}
+
+// apply is Apply for callers that need the IDs it changed instead of the items.
+func (s *Store) apply(ctx context.Context, ids []string, action string, rawTags []string) (changed, missing []string, err error) {
 	var tags []string
 	switch action {
 	case actTag, actUntag, actSet:
@@ -232,9 +254,8 @@ func (s *Store) Apply(ctx context.Context, ids []string, action string, rawTags 
 	}
 	defer tx.Rollback()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	changed, deleted := false, false
+	deleted := false
 	seen := map[string]bool{}
-	var found []string
 	for _, id := range ids {
 		if seen[id] {
 			continue
@@ -251,7 +272,6 @@ func (s *Store) Apply(ctx context.Context, ids []string, action string, rawTags 
 		if err != nil {
 			return nil, nil, err
 		}
-		found = append(found, id)
 		if i.Status == "deleted" {
 			continue
 		}
@@ -270,7 +290,7 @@ func (s *Store) Apply(ctx context.Context, ids []string, action string, rawTags 
 				return nil, nil, err
 			}
 			if hit {
-				changed = true
+				changed = append(changed, id)
 				deleted = deleted || status == "deleted"
 			}
 		case actFavorite, actUnfavorite:
@@ -280,7 +300,7 @@ func (s *Store) Apply(ctx context.Context, ids []string, action string, rawTags 
 				return nil, nil, err
 			}
 			if n, _ := res.RowsAffected(); n > 0 {
-				changed = true
+				changed = append(changed, id)
 			}
 		default:
 			next := tags
@@ -313,30 +333,22 @@ func (s *Store) Apply(ctx context.Context, ids []string, action string, rawTags 
 			if _, err := tx.ExecContext(ctx, "UPDATE items SET updated_at=? WHERE id=?", now, id); err != nil {
 				return nil, nil, err
 			}
-			changed = true
+			changed = append(changed, id)
 		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, nil, err
 	}
-	if changed {
+	if len(changed) > 0 {
 		s.itemsVer.Add(1)
 	}
 	if deleted && s.figCache != nil {
 		s.figCache.clear()
 	}
-	items = make([]Item, 0, len(found))
-	for _, id := range found {
-		i, err := s.Get(id)
-		if err != nil {
-			return nil, nil, err
-		}
-		items = append(items, i)
-	}
 	if missing == nil {
 		missing = []string{}
 	}
-	return items, missing, nil
+	return changed, missing, nil
 }
 
 // Filter narrows library and search results.
