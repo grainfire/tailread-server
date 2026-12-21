@@ -41,6 +41,7 @@ export async function startChrome() {
   const child = spawn(binary, [
     "--headless=new", "--remote-debugging-pipe", "--enable-unsafe-extension-debugging", "--no-first-run",
     "--no-default-browser-check", "--disable-background-networking",
+    "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4", // a mouse
     "--use-mock-keychain", `--user-data-dir=${join(tmp, "profile")}`,
     "about:blank",
   ], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });

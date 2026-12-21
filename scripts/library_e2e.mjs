@@ -285,6 +285,191 @@ try {
   await page.send("Emulation.setScriptExecutionDisabled", { value: false });
   passed("tags, selection and Undo without JavaScript");
 
+  // The contents list of a long article.
+  await page.send("Emulation.setEmulatedMedia", { features: [] });
+  const desktop = (width) => page.send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
+  const part = (heading, count = 4) => `${heading}\n\n${`${filler.slice(0, 600)}\n\n`.repeat(count)}`;
+  const sections = ["## Harbor", "### Staff", "#### Paint", "## Weather", "### Wind", ...Array.from({ length: 40 }, (_, k) => `## Year ${k + 1}`)];
+  const tides = await api("POST", "/v1/items", { title: "Tide book", text: ["# Tide book", ...sections.map((s) => part(s)), "## Notes", "Short.", "## Thanks", "Short."].join("\n\n") });
+  const short = await api("POST", "/v1/items", { title: "Short", text: "## a\n\n## b\n\n## c" });
+  const read = `/read/${tides.id}`;
+  const progress = async () => (await api("GET", "/v1/search?q=harbor")).items.find((i) => i.id === tides.id).progress;
+  const mouse = (x, y, kind = "mouseMoved", more = {}) => page.send("Input.dispatchMouseEvent", { type: kind, x, y, ...more });
+  const middle = (expression) => run(`(() => { const r = ${expression}.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+  const tap = async (expression) => {
+    const at = await middle(expression);
+    for (const kind of ["mousePressed", "mouseReleased"]) await mouse(...at, kind, { button: "left", clickCount: 1 });
+  };
+  const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+  const isOpen = () => run(`document.querySelector(".contents").open`);
+  const link = (n) => `document.querySelector('.contents a[href="#section-${n}"]')`;
+  const headingTop = (n) => run(`Math.round(document.querySelector("#section-${n}").getBoundingClientRect().top)`);
+  const current = () => run(`[...document.querySelectorAll(".contents [aria-current]")].map((a) => a.innerText || a.textContent).join()`);
+  const frame = () => run("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))");
+  const jumped = async (n) => {
+    await until(`the jump to ${n}`, () => run(`location.hash === "#section-${n}" && document.activeElement.id === "section-${n}"`));
+    await frame();
+  };
+
+  await open(`/read/${short.id}`);
+  assert.equal(await run(`!!document.querySelector(".contents")`), false);
+  passed("no contents list for a short article");
+
+  for (const width of [1200, 1440]) {
+    await desktop(width);
+    await mouse(width / 2, 500);
+    await open(read);
+    const text = `JSON.stringify(document.querySelector(".prose").getBoundingClientRect())`;
+    const before = await run(text);
+    assert.equal(await isOpen(), false);
+    assert.equal(await run(`document.querySelectorAll(".marks i").length`), 40);
+    await mouse(...(await middle(`document.querySelector(".marks")`)));
+    await until("the list on hover", isOpen);
+    assert.equal(await run(text), before, "the article moved");
+    assert.ok(await run(`(() => { const p = document.querySelector(".contents .panel").getBoundingClientRect(); return p.left >= 0 && p.top > 68 && p.bottom < innerHeight && p.right <= document.querySelector(".prose").getBoundingClientRect().left - 8; })()`), "the list covers something");
+    // It stays while the pointer is on it and closes shortly after.
+    await mouse(...(await middle(link(3))));
+    await pause(500);
+    assert.equal(await isOpen(), true);
+    await mouse(width / 2, 500);
+    await until("the list to close", async () => !(await isOpen()));
+    // Passing over quickly or selecting text does not open it.
+    await mouse(...(await middle(`document.querySelector(".marks")`)), "mouseMoved", { button: "left", buttons: 1 });
+    await pause(200);
+    assert.equal(await isOpen(), false);
+    await mouse(width / 2, 500);
+    passed(`contents by mouse at ${width} px`);
+  }
+
+  // Jump, current section, saved position and Back.
+  await run("scrollTo(0, 700)");
+  await frame();
+  await mouse(...(await middle(`document.querySelector(".marks")`)));
+  await until("the list on hover", isOpen);
+  await run(`${link(30)}.scrollIntoView({ block: "center" })`);
+  assert.equal(await run("scrollY"), 700, "the list scrolled the page");
+  await tap(link(30));
+  await jumped(30);
+  assert.equal(await headingTop(30), 84);
+  assert.equal(await current(), "Year 24");
+  assert.equal(await isOpen(), true);
+  assert.ok(await run(`(() => { const a = ${link(30)}.getBoundingClientRect(), p = document.querySelector(".panel").getBoundingClientRect(); return a.top >= p.top && a.bottom <= p.bottom; })()`));
+  const ratio = await run("Math.round(scrollY / (document.documentElement.scrollHeight - innerHeight) * 10000)");
+  await until("the saved position", async () => (await progress()) === ratio);
+  passed("jump lands below the toolbar and saves the position", ratio);
+  await run("history.back()");
+  await until("the earlier place", () => run(`scrollY === 700 && location.hash === ""`));
+  await frame();
+  assert.equal(await current(), "Harbor");
+  await run(`scrollTo(0, document.querySelector("#section-5").offsetTop - 50)`);
+  await frame();
+  assert.equal(await current(), "Weather");
+  assert.equal(await run(`document.querySelectorAll(".marks .on").length`), 1);
+  passed("Back returns to the earlier place and the current section follows");
+  // The last sections cannot reach the toolbar. The selected one is still the current one.
+  await until("the list", isOpen);
+  await run(`${link(47)}.click()`);
+  await jumped(47);
+  assert.equal(await current(), "Notes");
+  await run("scrollBy(0, -400)");
+  await frame();
+  assert.equal(await current(), "Year 40");
+  await run(`${link(48)}.click()`);
+  await jumped(48);
+  assert.equal(await current(), "Thanks");
+  passed("short last sections");
+
+  // Text size keeps the place. The return address and resuming without a fragment still work.
+  await mouse(720, 500);
+  await run(`${link(20)}.click()`);
+  await jumped(20);
+  await run(`document.querySelector("#size").click()`);
+  await frame();
+  assert.ok(Math.abs((await headingTop(20)) - 84) < 900);
+  await run(`document.querySelector("#size").click(); document.querySelector("#size").click()`);
+  const now = () => run("Math.round(scrollY / (document.documentElement.scrollHeight - innerHeight) * 10000)");
+  await until("the saved position", async () => (await progress()) === (await now()));
+  const list = "/library?q=tide&tag=x";
+  await open(`${read}?back=${encodeURIComponent(list)}`);
+  const resumed = await now();
+  near(resumed, await progress(), "resume");
+  assert.ok(resumed > 1000);
+  await run(`${link(10)}.click()`);
+  await jumped(10);
+  assert.equal(await run("new URL(location.href).searchParams.get('back')"), list);
+  await leave(() => run(`document.querySelector(".fav").click()`));
+  await until("the place after a form", async () => Math.abs((await headingTop(10)) - 84) < 12);
+  assert.equal(await run("location.search + location.hash"), `?back=${encodeURIComponent(list)}`);
+  await open(`${read}#section-12`);
+  assert.equal(await headingTop(12), 84);
+  passed("resume, return address, forms and text size");
+
+  // Keyboard: focus opens the list, Escape closes it, and Enter jumps.
+  await open(read);
+  await run(`document.querySelector(".tools .bar > a").focus()`);
+  await press("Tab");
+  assert.deepEqual([await run("document.activeElement.innerText.trim()"), await isOpen()], ["Contents", true]);
+  assert.equal(await run(`getComputedStyle(document.querySelector(".panel")).outlineStyle`), "solid");
+  const still = await run("scrollY");
+  for (let k = 0; k < 4; k++) await press("Tab");
+  assert.equal(await run("document.activeElement.hash + scrollY"), `#section-5${still}`);
+  await press("Escape");
+  assert.deepEqual([await run("document.activeElement.tagName"), await isOpen()], ["SUMMARY", false]);
+  await press("Tab");
+  assert.deepEqual([await run("document.activeElement.id"), await isOpen()], ["size", false]);
+  await press("Tab", 8);
+  assert.equal(await isOpen(), true);
+  for (let k = 0; k < 3; k++) await press("Tab");
+  await press("Enter");
+  await jumped(4);
+  assert.deepEqual([await headingTop(4), await isOpen()], [84, false]);
+  passed("contents by keyboard");
+
+  // Touch: a button in the toolbar opens the same list, and selecting an entry closes it.
+  await page.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  const touchAt = async (x, y) => {
+    await page.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    await page.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  };
+  const touch = async (expression) => touchAt(...(await middle(expression)));
+  for (const width of [320, 375, 390, 820]) {
+    await page.send("Emulation.setDeviceMetricsOverride", { width, height: 844, deviceScaleFactor: 1, mobile: true });
+    await open(read);
+    assert.ok(await run(`(() => { const r = document.querySelector(".contents summary").getBoundingClientRect(); return r.width >= (innerWidth < 375 ? 38 : 44) && r.height >= 44 && r.top < 68; })()`));
+    assert.equal(await run(`document.documentElement.scrollWidth > innerWidth || [...document.querySelectorAll(".tools .bar > *")].some((e, k, all) => k && e.getBoundingClientRect().left < all[k - 1].getBoundingClientRect().right)`), false, `toolbar at ${width}`);
+    assert.ok(await run(`[document.querySelector(".tools .bar > a"), document.querySelector("#size")].every((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().height < 34; })`), `wrapped toolbar text at ${width}`);
+    await touch(`document.querySelector(".contents summary")`);
+    await until("the list on touch", isOpen);
+    assert.ok(await run(`(() => { const p = document.querySelector(".panel").getBoundingClientRect(); return p.left >= 0 && p.right <= innerWidth && p.bottom <= innerHeight; })()`));
+    await touchAt(width / 2, 800); // elsewhere
+    await until("the list to close", async () => !(await isOpen()));
+    await touch(`document.querySelector(".contents summary")`);
+    await until("the list on touch", isOpen);
+    await run(`${link(8)}.scrollIntoView({ block: "center" })`);
+    await touch(link(8));
+    await jumped(8);
+    assert.deepEqual([await isOpen(), await headingTop(8)], [false, 84]);
+    passed(`contents by touch at ${width} px`);
+  }
+  await page.send("Emulation.setDeviceMetricsOverride", { width: 1366, height: 1024, deviceScaleFactor: 1, mobile: true });
+  await open(read);
+  assert.deepEqual(await run(`["svg", ".marks"].map((s) => document.querySelector(".contents " + s).checkVisibility())`), [true, false]);
+  passed("a wide touch screen gets the button");
+  await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+
+  // Without JavaScript: a disclosure below the title, in place and with working links.
+  await desktop(1440);
+  await page.send("Emulation.setScriptExecutionDisabled", { value: true });
+  await page.send("Page.navigate", { url: `${base}${read}?plain` });
+  await until("the plain reader", () => run(`document.readyState === "complete" && location.search === "?plain"`));
+  assert.deepEqual(await run(`[document.querySelector(".reader .contents summary").innerText.trim(), ${link(4)}.checkVisibility()]`), ["Contents", false]);
+  await click(".contents summary");
+  assert.equal(await run(`${link(4)}.checkVisibility()`), true);
+  await click('.contents a[href="#section-4"]');
+  await until("the plain jump", async () => (await headingTop(4)) === 84);
+  await page.send("Emulation.setScriptExecutionDisabled", { value: false });
+  passed("contents without JavaScript");
+
   // Errors are pages with a way back.
   await open("/read/missing");
   assert.equal(await text("h1"), "Item unavailable");
