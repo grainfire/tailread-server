@@ -209,6 +209,7 @@ function setupBulk(form) {
     tag.focus();
   });
   tag.addEventListener("input", () => complain(""));
+  setupBar(form);
   addEventListener("pageshow", collect); // Back can restore checked boxes
   collect();
   return () => {
@@ -216,6 +217,44 @@ function setupBulk(form) {
       box.checked = picks.has(box.value);
     update();
   };
+}
+
+// The bar is last on the page. These links and keys reach it from any selected item and return.
+function setupBar(form) {
+  const more = form.querySelector(".more");
+  const phone = matchMedia("(max-width: 680px)");
+  const fold = () => (more.open = !phone.matches);
+  phone.addEventListener("change", fold);
+  fold();
+  let last;
+  document.addEventListener("change", (event) => {
+    if (event.target.matches(".pick")) last = event.target;
+  });
+  document.addEventListener("click", (event) => {
+    if (!event.target.matches(".jump")) return;
+    event.preventDefault();
+    const box = last?.isConnected && last.checked ? last : undefined;
+    if (form.contains(event.target))
+      (box ?? document.querySelector(".pick:checked"))?.focus();
+    else form.focus({ preventScroll: true });
+  });
+  // Menus that cover the list close with Escape or a click elsewhere.
+  const menus = () =>
+    [document.querySelector(".all-tags"), phone.matches && more].filter(
+      (menu) => menu && menu.open,
+    );
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    for (const menu of menus()) {
+      const inside = menu.contains(document.activeElement);
+      menu.open = false;
+      if (inside) menu.querySelector("summary").focus();
+    }
+  });
+  document.addEventListener("pointerdown", (event) => {
+    for (const menu of menus())
+      if (!menu.contains(event.target)) menu.open = false;
+  });
 }
 
 function setupCopy() {

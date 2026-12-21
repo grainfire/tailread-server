@@ -389,3 +389,37 @@ func TestLibraryLabels(t *testing.T) {
 		t.Fatal(favs)
 	}
 }
+
+func TestEveryTagAndActiveFilterIsReachable(t *testing.T) {
+	s := testStore(t)
+	c := client{t, Handler(s, "")}
+	if page := string(c.do("GET", "/library", "", "", 200)); strings.Contains(page, `class="filters"`) {
+		t.Fatal("an empty library has nothing to filter")
+	}
+	for k := range 30 {
+		s.Put(Item{Kind: "article", Title: "T", Tags: []string{"tag-" + string(rune('a'+k%26)) + string(rune('a'+k/26))}}, []byte{byte('a' + k%26), byte(k)})
+	}
+	page := string(c.do("GET", "/library", "", "", 200))
+	row, menu, _ := strings.Cut(page, `<details class="all-tags">`)
+	menu, _, _ = strings.Cut(menu, "</details>")
+	if strings.Count(row, `class="chip"`) != 1+topTags || strings.Count(menu, `<a class="chip"`) != 30 || !strings.Contains(menu, "All tags <small>30</small>") {
+		t.Fatal(row, menu)
+	}
+	if strings.Index(menu, "#tag-aa") > strings.Index(menu, "#tag-ab") || strings.Index(menu, "#tag-ab") > strings.Index(menu, "#tag-ba") {
+		t.Fatal("the menu is not alphabetical")
+	}
+	// A rarely used active tag comes first in the row, with a link that removes only it.
+	page = string(c.do("GET", "/library?view=archived&tag=tag-zz&favorite=1&q=x", "", "", 200))
+	for _, want := range []string{
+		`href="/library?view=archived&amp;q=x&amp;favorite=1" aria-current="true" aria-label="Remove #tag-zz filter"`,
+		`href="/library?view=archived&amp;q=x&amp;tag=tag-zz" aria-current="true" aria-label="Remove Favorites filter"`,
+		`<a class="clear" href="/library?view=archived&amp;q=x">Clear filters</a>`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Fatal(want, page)
+		}
+	}
+	if page := string(c.do("GET", "/library?view=archived", "", "", 200)); strings.Contains(page, "Reading list") || !strings.Contains(page, `<section class="banner"><h1>Archive</h1>`) {
+		t.Fatal("Archive needs its own title")
+	}
+}

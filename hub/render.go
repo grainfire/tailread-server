@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,6 +34,7 @@ const (
 <symbol id="out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
 <symbol id="note" viewBox="0 0 24 24"><path d="M5 4h14v10l-6 6H5zM13 20v-6h6M8.5 9h7M8.5 12.5h3.5"/></symbol>
 <symbol id="star" viewBox="0 0 24 24"><path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></symbol>
+<symbol id="x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
 </svg>`
 	htmlTheme = `<button type="button" class="theme" aria-label="Toggle dark mode" title="Toggle dark mode"><svg class="moon" viewBox="0 0 24 24"><path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z"/></svg><svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M18.7 5.3l-1.4 1.4M6.7 17.3l-1.4 1.4"/></svg></button>`
 	htmlLogo  = `<a class="logo" href="/library"><svg viewBox="0 0 36 36" aria-hidden="true"><path fill="currentColor" stroke="none" d="M2 6q9 0 14 5v21Q11 27 2 27zm32 0q-9 0-15 5v21q6-5 15-5z"/><path class="lines" d="M6 12l6 2m-6 4 6 2m12-6 6-2"/></svg>Tailread</a>`
@@ -395,41 +397,63 @@ func (v libraryView) toggled(tag string) []string {
 	return out
 }
 
+// topTags is how many tags stay beside the "All tags" menu.
+const topTags = 8
+
+// writeFilters shows one row: favorites, the active tags, then the most used tags.
+// The menu after it lists every tag.
 func writeFilters(buf *bytes.Buffer, v libraryView) {
-	var numBuf [20]byte
-	buf.WriteString(`<div class="filters"><a class="chip" href="`)
-	writeEscapedHTML(buf, v.link(v.Status, v.Filter.Tags, !v.Filter.Favorite))
-	buf.WriteByte('"')
-	if v.Filter.Favorite {
-		buf.WriteString(` aria-current="true"`)
+	if len(v.Tags) == 0 && len(v.Items) == 0 && !v.Filter.active() {
+		return
 	}
-	buf.WriteString(`><svg><use href="#star"/></svg>Favorites</a>`)
-	shown := 0
-	for _, t := range v.Tags {
-		active := false
-		for _, a := range v.Filter.Tags {
-			active = active || a == t.Tag
-		}
-		if !active && shown >= 24 {
-			continue
-		}
-		shown++
+	chip := func(href, name string, active bool, count int) {
 		buf.WriteString(`<a class="chip" href="`)
-		writeEscapedHTML(buf, v.link(v.Status, v.toggled(t.Tag), v.Filter.Favorite))
-		buf.WriteByte('"')
+		writeEscapedHTML(buf, href)
 		if active {
-			buf.WriteString(` aria-current="true"`)
+			buf.WriteString(`" aria-current="true" aria-label="Remove `)
+			writeEscapedHTML(buf, name)
+			buf.WriteString(` filter`)
 		}
-		buf.WriteString(`>#`)
-		writeEscapedHTML(buf, t.Tag)
-		buf.WriteString(` <small>`)
-		buf.Write(strconv.AppendInt(numBuf[:0], int64(t.Count), 10))
-		buf.WriteString(`</small></a>`)
+		buf.WriteString(`">`)
+		if name == "Favorites" {
+			buf.WriteString(`<svg><use href="#star"/></svg>`)
+		}
+		writeEscapedHTML(buf, name)
+		if active {
+			buf.WriteString(`<svg class="x"><use href="#x"/></svg>`)
+		} else if count > 0 {
+			var num [20]byte
+			buf.WriteString(` <small>`)
+			buf.Write(strconv.AppendInt(num[:0], int64(count), 10))
+			buf.WriteString(`</small>`)
+		}
+		buf.WriteString(`</a>`)
 	}
-	if v.Filter.active() {
-		buf.WriteString(`<a class="clear" href="`)
-		writeEscapedHTML(buf, v.link(v.Status, nil, false))
-		buf.WriteString(`">Clear filters</a>`)
+	tag := func(name string, active bool, count int) {
+		chip(v.link(v.Status, v.toggled(name), v.Filter.Favorite), "#"+name, active, count)
+	}
+
+	buf.WriteString(`<div class="filters"><div class="chips">`)
+	chip(v.link(v.Status, v.Filter.Tags, !v.Filter.Favorite), "Favorites", v.Filter.Favorite, 0)
+	for _, t := range v.Filter.Tags {
+		tag(t, true, 0)
+	}
+	for _, t := range v.Tags[:min(topTags, len(v.Tags))] {
+		if !slices.Contains(v.Filter.Tags, t.Tag) {
+			tag(t.Tag, false, t.Count)
+		}
+	}
+	buf.WriteString(`</div>`)
+	if len(v.Tags) > 3 {
+		buf.WriteString(`<details class="all-tags"><summary class="chip">All tags <small>`)
+		buf.WriteString(strconv.Itoa(len(v.Tags)))
+		buf.WriteString(`</small></summary><div class="panel">`)
+		all := slices.Clone(v.Tags)
+		slices.SortFunc(all, func(a, b tagCount) int { return strings.Compare(a.Tag, b.Tag) })
+		for _, t := range all {
+			tag(t.Tag, slices.Contains(v.Filter.Tags, t.Tag), t.Count)
+		}
+		buf.WriteString(`</div></details>`)
 	}
 	buf.WriteString("</div>\n")
 }
@@ -454,7 +478,7 @@ func renderLibraryResults(buf *bytes.Buffer, v libraryView) {
 	filtered := v.Filter.active()
 	var numBuf [20]byte
 	if q != "" || filtered {
-		buf.WriteString(`<h1 class="matches" role="status">`)
+		buf.WriteString(`<div class="found"><h1 class="matches" role="status">`)
 		buf.Write(strconv.AppendInt(numBuf[:0], int64(len(items)), 10))
 		switch {
 		case q == "" && len(items) == 1:
@@ -471,6 +495,14 @@ func renderLibraryResults(buf *bytes.Buffer, v libraryView) {
 		} else {
 			buf.WriteString("Archive</h1>")
 		}
+		if filtered {
+			buf.WriteString(`<a class="clear" href="`)
+			writeEscapedHTML(buf, v.link(status, nil, false))
+			buf.WriteString(`">Clear filters</a>`)
+		}
+		buf.WriteString("</div>")
+	} else if status == "archived" {
+		buf.WriteString(`<section class="banner"><h1>Archive</h1></section>`)
 	} else {
 		buf.WriteString(`<section class="banner"><h1>Reading list</h1></section>`)
 	}
@@ -521,7 +553,7 @@ func renderLibraryResults(buf *bytes.Buffer, v libraryView) {
 		} else if filtered {
 			buf.WriteString(`No items match these filters.`)
 		} else if status == "inbox" {
-			buf.WriteString(`Your inbox is empty. Save a URL, text, or PDF with <code>tailread add</code>.`)
+			buf.WriteString(`Your inbox is empty. Save a page with the Chrome extension, or a URL, text or PDF with <code>tailread add</code>.`)
 		} else {
 			buf.WriteString(`No archived items yet.`)
 		}
@@ -533,11 +565,11 @@ func renderLibraryResults(buf *bytes.Buffer, v libraryView) {
 	for idx := range items {
 		it := &items[idx]
 		source, title := displaySourceAndTitle(it.Item)
-		buf.WriteString("<article>\n<input class=\"pick\" type=\"checkbox\" form=\"bulk\" name=\"id\" value=\"")
+		buf.WriteString("<article>\n<label class=\"check\"><input class=\"pick\" type=\"checkbox\" form=\"bulk\" name=\"id\" value=\"")
 		writeEscapedHTML(buf, it.ID)
 		buf.WriteString(`" aria-label="Select `)
 		writeEscapedHTML(buf, title)
-		buf.WriteString("\">\n<div class=\"entry\">\n<div class=\"byline\"><strong>")
+		buf.WriteString("\"></label><a class=\"jump\" href=\"#bulk\">Go to actions</a>\n<div class=\"entry\">\n<div class=\"byline\"><strong>")
 		writeEscapedHTML(buf, source)
 		buf.WriteString("</strong><time>")
 		writeFormattedDate(buf, it.CreatedAt)
@@ -596,18 +628,22 @@ const (
 )
 
 func writeBulkForm(buf *bytes.Buffer, v libraryView) {
-	buf.WriteString(`<form id="bulk" class="bulk" method="post" action="/library/bulk" aria-label="Selected items" autocomplete="off">`)
+	// Tags come first so that Enter in the tag field adds a tag. The menu is open without
+	// JavaScript. ui.js closes it on phones, and wide screens show its content in the bar.
+	buf.WriteString(`<div class="dock"><form id="bulk" class="bulk" method="post" action="/library/bulk" aria-label="Selected items" autocomplete="off" tabindex="-1">`)
 	writeBack(buf, v.here())
 	buf.WriteString(`<output id="picked">Selected</output>` +
-		`<span class="field"><input id="tag" name="tag" maxlength="200" required pattern="`+tagPattern+`" title="`+tagHelp+`" placeholder="Tags" aria-label="Tags, separated by commas"><span id="tag-problem" class="problem" role="alert"></span></span>` +
+		`<details class="more" open><summary>More</summary><div class="extra">` +
+		`<span class="field"><input id="tag" name="tag" maxlength="200" required pattern="` + tagPattern + `" title="` + tagHelp + `" placeholder="Tags" aria-label="Tags, separated by commas"></span>` +
 		`<button name="action" value="tag">Add tag</button><button name="action" value="untag">Remove tag</button>` +
-		`<button name="action" value="favorite" formnovalidate><svg><use href="#star"/></svg>Favorite</button><button name="action" value="unfavorite" formnovalidate>Unfavorite</button>`)
+		`<button name="action" value="favorite" formnovalidate>Favorite</button><button name="action" value="unfavorite" formnovalidate>Unfavorite</button>` +
+		`<span id="tag-problem" class="problem" role="alert"></span></div></details>`)
 	if v.Status == "inbox" {
-		buf.WriteString(`<button name="action" value="archive" formnovalidate><svg><use href="#archive"/></svg>Archive</button>`)
+		buf.WriteString(`<button name="action" value="archive" formnovalidate>Archive</button>`)
 	} else {
-		buf.WriteString(`<button name="action" value="restore" formnovalidate><svg><use href="#restore"/></svg>Restore</button>`)
+		buf.WriteString(`<button name="action" value="restore" formnovalidate>Restore</button>`)
 	}
-	buf.WriteString(`<button type="reset">Clear</button></form>`)
+	buf.WriteString(`<button type="reset">Clear</button><a class="jump" href="#results">Back to list</a></form></div>`)
 }
 
 func renderLibraryPage(buf *bytes.Buffer, status, q string, items []result, inboxCount, archivedCount int, partial bool) {

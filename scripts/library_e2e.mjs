@@ -118,10 +118,63 @@ try {
   // An empty tag is explained next to the field and keeps the selection.
   await open("/library");
   await run(`${box("Journal 1")}.click()`);
-  await run(`document.querySelector("[value=tag]").click()`);
+  await run(`document.querySelector(".more summary").click(); document.querySelector("[value=tag]").click()`);
   assert.deepEqual(await run(`[document.activeElement.id, document.activeElement.hasAttribute("aria-invalid"), document.querySelectorAll(".pick:checked").length]`), ["tag", true, 1]);
   assert.match(await text("#tag-problem"), /at least one tag/);
   passed("empty tag explained in place");
+
+  // The selection bar by keyboard, at phone and desktop width.
+  const occluded = () => run(`(() => {
+    const e = document.activeElement, r = e.getBoundingClientRect(), bar = document.querySelector("#bulk");
+    if (bar.contains(e)) return false;
+    return r.bottom > bar.getBoundingClientRect().top || r.top < 0;
+  })()`);
+  for (const [width, height, bar] of [[390, 844, 64], [1440, 900, 64]]) {
+    await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+    await open("/library");
+    await run(`${box("Tidal atlas")}.focus()`);
+    await press("Space");
+    assert.ok(await run(`document.querySelector("#bulk").getBoundingClientRect().height`) <= bar, "the bar is one row");
+    await press("Tab");
+    assert.equal(await run("document.activeElement.textContent"), "Go to actions");
+    await press("Enter");
+    assert.equal(await run(`document.activeElement.getAttribute("id")`), "bulk");
+    await press("Tab");
+    assert.equal(await run(`document.querySelector("#bulk").contains(document.activeElement)`), true);
+    if (width === 390) {
+      await press("Enter");
+      await press("Tab");
+      assert.equal(await run("document.activeElement.id"), "tag");
+      await press("Escape");
+      assert.equal(await run(`document.activeElement.textContent + document.querySelector(".more").open`), "Morefalse");
+    }
+    await run(`document.querySelector("#bulk .jump").focus()`);
+    await press("Enter");
+    assert.equal(await run(`document.activeElement === ${box("Tidal atlas")} && scrollY`), 0);
+    for (let k = 0; k < 45; k++) {
+      await press("Tab");
+      assert.equal(await occluded(), false, `Tab ${k} at ${width}: ${await run("document.activeElement.outerHTML.slice(0, 80)")}`);
+    }
+    for (let k = 0; k < 45; k++) {
+      await press("Tab", 8);
+      assert.equal(await occluded(), false, `Shift+Tab ${k} at ${width}`);
+    }
+    passed(`selection bar by keyboard at ${width} px`);
+  }
+
+  // Buttons never cover the title, and controls sit on the first line of the card.
+  await phone();
+  await open("/library");
+  assert.equal(await run(`[...document.querySelectorAll("article")].some((a) => {
+    const t = a.querySelector("h2").getBoundingClientRect();
+    return [".actions", ".check"].some((s) => a.querySelector(s).getBoundingClientRect().bottom > t.top + 1 || a.querySelector(s).getBoundingClientRect().height < 44);
+  }) || document.documentElement.scrollWidth > innerWidth`), false);
+  passed("card layout on a phone");
+  await run(`document.querySelector(".all-tags summary").click()`);
+  assert.equal(await run(`document.querySelectorAll(".all-tags a").length`), 31);
+  await press("Escape");
+  assert.equal(await run(`document.querySelector(".all-tags").open`), false);
+  passed("every tag in the menu");
 
   // Errors are pages with a way back.
   await open("/read/missing");
