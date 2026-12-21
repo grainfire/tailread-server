@@ -52,13 +52,73 @@ Serve supplies the authenticated user's login and strips client-supplied identit
 
 The LaunchAgent runs after macOS login. Check `launchctl print gui/$(id -u)/net.tailread.hub` and `tailscale serve status` to diagnose startup. The database, blobs, and hub log live under `~/Library/Application Support/Tailread/`. Back up the whole directory while the hub is stopped. Deletion hides the body and retains a tombstone. It does not erase stored bytes.
 
-To disable Tailread, confirm that Serve's HTTPS 443 route still points to Tailread. Then run these commands. They preserve the library.
+If port 8787 or HTTPS port 443 is already in use, choose others with `--port` and `--https-port`, as described [below](#choose-ports).
+
+## Install a hub on Linux
+
+Use a personal Tailscale account on an untagged computer that stays on, with MagicDNS and HTTPS certificates enabled as for a Mac. The installer needs Python 3.9 or newer, `curl`, the Tailscale CLI, and a distribution that uses systemd. It supports x86-64 and ARM64. Run it as your own user, without `sudo`.
+
+1. Run `python3 install-hub.py` to check the computer. It changes no services or Tailscale settings.
+2. Run `python3 install-hub.py --install` to install or update the hub.
+3. Follow any steps it prints, then open the library URL on another device.
+
+| What | Where |
+| --- | --- |
+| Program, also the command-line client | `~/.local/bin/tailread` |
+| Library | `${XDG_DATA_HOME:-~/.local/share}/tailread` |
+| Service | `~/.config/systemd/user/tailread-hub.service` |
+| Client settings | `~/.config/tailread/client.json` |
+
+The installer replaces an existing Tailread client with the matching server program, which includes the same commands. If this computer's client already uses another hub, that setting stays.
+
+**Keep it running.** A systemd user service stops when you log out. To start the hub with the computer and keep it running, allow lingering once. The installer prints this command if you need it.
 
 ```sh
-tailscale serve --https=443 off
-launchctl bootout "gui/$(id -u)/net.tailread.hub"
-mv ~/Library/LaunchAgents/net.tailread.hub.plist ~/Library/Application\ Support/Tailread/
+sudo loginctl enable-linger "$USER"
 ```
+
+**Allow Serve.** Tailscale on Linux lets only root change Serve until you name an operator. The installer stops before changing anything and prints this command if you need it. Run it once, then run the installer again.
+
+```sh
+sudo tailscale set --operator="$USER"
+```
+
+**Search inside PDFs.** Install `pdftotext`. The package is `poppler` on Arch, `poppler-tools` on openSUSE, and `poppler-utils` on Debian, Ubuntu, Fedora, and Alpine.
+
+Tailscale Serve and the identity checks work as described for a Mac, so the same rule applies: the computer and its users must be trusted. Diagnose startup with these commands.
+
+```sh
+systemctl --user status tailread-hub
+journalctl --user -u tailread-hub
+tailscale serve status
+```
+
+**Without systemd.** Start the hub yourself with the program for your processor. Always include `-tailscale-login` when using Serve, and do not use Tailscale Funnel or another proxy.
+
+```sh
+bin/linux-amd64 serve -data ./data -tailscale-login you@example.com
+tailscale serve --bg --https=443 http://127.0.0.1:8787
+```
+
+## Choose ports
+
+The hub uses port 8787 on its own computer and HTTPS port 443 on the tailnet. On a first install, if another program uses 8787, the installer picks the next free port and says so. It never replaces another Serve route.
+
+```sh
+python3 install-hub.py --install --port 9000 --https-port 8443
+```
+
+The installer saves the ports in `install.json` in the library folder. Later updates reuse them, so you can leave the options out. To change a port, run the installer again with the new value. It moves the Serve route too.
+
+`tailread setup` only looks for hubs on HTTPS port 443. With another port, connect each device with the full address that the installer prints, such as `tailread setup https://your-hub.your-tailnet.ts.net:8443`.
+
+## Remove a hub
+
+```sh
+python3 install-hub.py --uninstall
+```
+
+This stops and removes the service and turns off its Serve route on macOS and Linux. It leaves other Serve routes alone, and keeps the library and the `tailread` command. Run `--install` to bring the hub back with the same library and ports.
 
 ## Connect a client
 
@@ -100,6 +160,7 @@ A client with `TAILREAD_URL` set keeps working without setup. To move it to the 
 go test -race ./...
 go vet ./...
 python3 scripts/smoke.py
+python3 scripts/test_install_hub.py
 ```
 
-The smoke test uses temporary storage, temporary settings, and a random loopback port. Add `--online` to fetch a public article from go.dev and a test PDF from W3C. The test simulates Serve identity headers locally. Only a live tailnet check verifies the proxy.
+The smoke test uses temporary storage, temporary settings, and a random loopback port. Add `--online` to fetch a public article from go.dev and a test PDF from W3C. The test simulates Serve identity headers locally. Only a live tailnet check verifies the proxy. The installer test uses fake system commands and changes nothing on your computer.

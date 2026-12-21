@@ -47,7 +47,7 @@ You need [Tailscale](https://tailscale.com/download) on each device, signed in t
 
 ### 1. Set up the hub
 
-Choose a Mac that stays on. It needs Python 3.9 or newer and the `tailscale` command on its PATH. In a new folder, run:
+Choose a Mac or a Linux computer that stays on. It needs Python 3.9 or newer and the `tailscale` command on its PATH. Linux also needs systemd. In a new folder, run:
 
 ```sh
 curl -fsSLO https://github.com/grainfire/tailread-server/releases/latest/download/tailread-server.tar.gz
@@ -57,15 +57,17 @@ tar -xzf tailread-server.tar.gz
 python3 tailread-server/install-hub.py
 ```
 
-Stop if the checksum does not match. The last command only checks your setup. If it passes, install the hub:
+On Linux without `shasum`, use `sha256sum -c -`. Stop if the checksum does not match. The last command only checks your setup. If it passes, install the hub:
 
 ```sh
 python3 tailread-server/install-hub.py --install
 ```
 
-The installer finds the Mac's Tailscale address, starts the hub as a background service, and prints the command for connecting your other devices. The server includes the command-line client, so skip step 2 on this Mac.
+The installer finds the computer's Tailscale address, starts the hub as a background service, and prints the command for connecting your other devices. The server includes the command-line client, so skip step 2 on this computer.
 
-For PDF text search, install [Poppler](https://poppler.freedesktop.org/) on the hub, for example with `brew install poppler`. To use Linux, see [Run the hub on Linux](#run-the-hub-on-linux).
+On Linux, the hub runs as a systemd user service. The installer prints any remaining step, such as the command that keeps the hub running while you are logged out. If HTTPS port 443 on your tailnet address is already in use, add `--https-port 8443`. See the hub guide for [Linux details](docs/hub.md#install-a-hub-on-linux) and [removal](docs/hub.md#remove-a-hub).
+
+For PDF text search, install [Poppler](https://poppler.freedesktop.org/) on the hub, for example with `brew install poppler` on a Mac or `sudo apt install poppler-utils` on Debian and Ubuntu.
 
 ### 2. Connect your other devices
 
@@ -152,23 +154,6 @@ If setup cannot find the hub, open the library, select **Connect a device**, and
 
 Set `TAILREAD_URL` to override the saved hub, for example in a script or a container.
 
-### Run the hub on Linux
-
-There is no Linux installer for the hub yet. You can start it yourself from the extracted server archive. Use `linux-arm64` on ARM computers.
-
-```sh
-tailread-server/bin/linux-amd64 serve -data ./data
-```
-
-This opens a local library at <http://127.0.0.1:8787/library>. To share it with your own devices, start it with your Tailscale login and turn on Serve:
-
-```sh
-tailread-server/bin/linux-amd64 serve -data ./data -tailscale-login you@example.com
-tailscale serve --bg --https=443 http://127.0.0.1:8787
-```
-
-Always include `-tailscale-login` when using Serve. Do not use Tailscale Funnel or another proxy with Tailread.
-
 ## How it works
 
 ```mermaid
@@ -190,7 +175,7 @@ The hub is one Go program. It stores the library on its own disk and never fetch
 
 ## Project status
 
-Tailread is young and built for one person per hub. The hub, its macOS installer, the web reader, the command-line client, and the agent skill work today. Reading needs a connection to the hub. Native apps and offline reading are not included. The [spec](SPEC.md) describes how clients can sync for offline use.
+Tailread is young and built for one person per hub. The hub, its macOS and Linux installer, the web reader, the command-line client, and the agent skill work today. Reading needs a connection to the hub. Native apps and offline reading are not included. The [spec](SPEC.md) describes how clients can sync for offline use.
 
 ## Development
 
@@ -201,6 +186,7 @@ go build -o build/tailread .
 go test -race ./...
 go vet ./...
 python3 scripts/smoke.py
+python3 scripts/test_install_hub.py
 scripts/package.sh
 ```
 
