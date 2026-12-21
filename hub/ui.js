@@ -482,6 +482,14 @@ function setupReader() {
   const key = "pending:" + location.pathname;
   let saved = Number(reader.dataset.position);
   let timer;
+  let sending = 0;
+  // The latest place on this device: its value, when it was saved, and the hub positions it
+  // replaces. That list is empty once the hub has the value. Plain numbers from old versions
+  // do not say whether the hub had them, so they are ignored.
+  const latest = () => {
+    const place = JSON.parse(localStorage.getItem(key));
+    return place?.replaces ? place : undefined;
+  };
   const distance = () =>
     Math.max(0, document.documentElement.scrollHeight - innerHeight);
   const ratio = () =>
@@ -490,21 +498,37 @@ function setupReader() {
     clearTimeout(timer);
     if (!distance()) return;
     const next = Math.round(ratio() * 10000);
-    if (next === saved && !localStorage.getItem(key)) return;
-    localStorage.setItem(key, String(next));
+    const last = latest();
+    const unsent = last?.replaces.length ? [...last.replaces, last.value] : [];
+    if (next === saved && !unsent.length) return;
+    const place = {
+      value: next,
+      at: Date.now(),
+      replaces: [...new Set([...unsent, saved])],
+    };
+    localStorage.setItem(key, JSON.stringify(place));
+    sending++;
+    let ok = false;
     try {
       const response = await fetch(location.pathname + "/position", {
         method: "POST",
         body: String(next),
         keepalive: true,
       });
-      if (response.ok && localStorage.getItem(key) === String(next)) {
-        saved = next;
-        localStorage.removeItem(key);
-      }
+      ok = response.ok;
     } catch {
-      /* Retry the pending position on the next visit. */
+      /* Retry on the next visit. */
     }
+    sending--;
+    // An earlier save that is still on its way could replace this one on the hub.
+    if (!ok || sending) return;
+    saved = next;
+    if (latest()?.at !== place.at) return;
+    // Keep the place: the page may be reloading from an answer that is older than this save.
+    localStorage.setItem(
+      key,
+      JSON.stringify({ value: next, at: Date.now(), replaces: [] }),
+    );
   }
   reader.dataset.size = localStorage.getItem("size") || "normal";
   document.querySelector("#size").onclick = () => {
@@ -520,11 +544,22 @@ function setupReader() {
     follow();
   };
   addEventListener("load", () => {
-    const pending = localStorage.getItem(key);
+    // This device's place wins if the page was requested before it was saved, or if the hub
+    // still has a position that it replaces. Otherwise another device has moved on.
+    const [{ requestStart }] = performance.getEntriesByType("navigation");
+    const requested = Math.floor(
+      Date.now() - performance.now() + requestStart,
+    );
+    const last = latest();
+    const wins =
+      last && (requested <= last.at || last.replaces.includes(saved));
+    if (!wins) localStorage.removeItem(key);
     if (!location.hash)
-      scrollTo(0, (distance() * Number(pending ?? saved)) / 10000);
+      scrollTo(0, (distance() * (wins ? last.value : saved)) / 10000);
     update();
-    let dirty = !!pending;
+    const pending = wins && last.replaces.length > 0;
+    if (wins && !pending) saved = last.value;
+    let dirty = pending;
     const flush = () => {
       if (dirty) {
         dirty = false;

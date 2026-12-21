@@ -27,7 +27,7 @@ Select the star on an item to mark it as a favorite. Select **Favorites** or a t
 
 While searching, the banner gives way to the match count for the active tab. Highlighted excerpts focus on the matching passage.
 
-The moon button switches between light and dark. The initial theme follows your system. Article reading position syncs as a percentage after a pause or on leaving the page. The last update received by the hub wins. PDFs open in the device viewer.
+The moon button switches between light and dark. The initial theme follows your system. Article reading position syncs as a percentage after a pause or on leaving the page. The last update received by the hub wins. If a save has not reached the hub, reopening the article on the same device still shows its place there, unless another device has saved since. PDFs open in the device viewer.
 
 Select **Enlarge** on a saved figure, then **Zoom in** to inspect details. Scroll to pan. Use **Fit to screen**, **Close**, or Escape to return. Dark mode changes the background behind transparent images without recoloring the chart.
 
