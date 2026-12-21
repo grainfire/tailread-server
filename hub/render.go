@@ -31,6 +31,7 @@ const (
 <symbol id="archive" viewBox="0 0 24 24"><path d="M4 9v11h16V9M3 4h18v5H3zM10 13h4"/></symbol>
 <symbol id="restore" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></symbol>
 <symbol id="out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+<symbol id="note" viewBox="0 0 24 24"><path d="M5 4h14v10l-6 6H5zM13 20v-6h6M8.5 9h7M8.5 12.5h3.5"/></symbol>
 <symbol id="star" viewBox="0 0 24 24"><path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></symbol>
 </svg>`
 	htmlTheme = `<button class="theme" aria-label="Toggle dark mode" title="Toggle dark mode"><svg viewBox="0 0 24 24"><path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z"/></svg></button>`
@@ -293,6 +294,40 @@ func writeMoveFormBack(buf *bytes.Buffer, i Item, back string) {
 	}
 }
 
+// writeNote shows the owner's note as escaped plain text. The library clamps it
+// to a few lines; the reader shows all of it.
+func writeNote(buf *bytes.Buffer, note string) {
+	if note == "" {
+		return
+	}
+	buf.WriteString(`<div class="note"><svg aria-hidden="true"><use href="#note"/></svg><p><span class="sr">Your note: </span>`)
+	writeEscapedHTML(buf, note)
+	buf.WriteString("</p></div>")
+}
+
+// writeNoteEditor adds a disclosure with a form that sets or clears the note.
+func writeNoteEditor(buf *bytes.Buffer, i Item, back string) {
+	buf.WriteString(`<details class="annotate"><summary><svg aria-hidden="true"><use href="#note"/></svg>`)
+	if i.Note == "" {
+		buf.WriteString("Add note")
+	} else {
+		buf.WriteString("Edit note")
+	}
+	buf.WriteString(`</summary><form method="post" action="/library/`)
+	writeEscapedHTML(buf, i.ID)
+	buf.WriteString(`/note">`)
+	writeBack(buf, back)
+	buf.WriteString(`<textarea name="note" rows="3" maxlength="2000" placeholder="Why you saved it, or what to remember" aria-label="Note for `)
+	writeEscapedHTML(buf, i.Title)
+	buf.WriteString(`">`)
+	writeEscapedHTML(buf, i.Note)
+	buf.WriteString(`</textarea><div class="row"><button>Save note</button>`)
+	if i.Note != "" {
+		buf.WriteString(`<button name="clear" value="1">Remove note</button>`)
+	}
+	buf.WriteString(`</div></form></details>`)
+}
+
 func writeFavoriteForm(buf *bytes.Buffer, i Item, back string) {
 	buf.WriteString(`<form method="post" action="/library/`)
 	writeEscapedHTML(buf, i.ID)
@@ -535,17 +570,16 @@ func renderLibraryResults(buf *bytes.Buffer, v libraryView) {
 			buf.WriteString(` <svg><use href="#out"/></svg>`)
 		}
 		buf.WriteString("</a></h2>\n")
-		if it.Note != "" {
-			buf.WriteString("<p>")
-			writeEscapedHTML(buf, it.Note)
-			buf.WriteString("</p>")
-		}
+		writeNote(buf, it.Note)
 		if it.Excerpt != "" {
 			buf.WriteString(`<p class="excerpt">`)
 			writeHighlightedHTML(buf, it.Excerpt)
 			buf.WriteString("</p>")
 		}
+		buf.WriteString(`<div class="foot">`)
 		writeTagList(buf, v, it.Tags)
+		writeNoteEditor(buf, it.Item, back)
+		buf.WriteString(`</div>`)
 		buf.WriteString("\n</div><div class=\"actions\">")
 		writeFavoriteForm(buf, it.Item, back)
 		writeMoveFormBack(buf, it.Item, back)
@@ -644,7 +678,10 @@ func renderReaderPage(buf *bytes.Buffer, i Item, position int, bodyHTML string, 
 	writeTagList(buf, libraryView{Status: i.Status}, i.Tags)
 	buf.WriteString("</div>\n<h1>")
 	writeEscapedHTML(buf, title)
-	buf.WriteString("</h1>\n<div class=\"prose\">")
+	buf.WriteString("</h1>\n")
+	writeNote(buf, i.Note)
+	writeNoteEditor(buf, i, "/read/"+i.ID)
+	buf.WriteString("\n<div class=\"prose\">")
 	buf.WriteString(bodyHTML)
 	buf.WriteString("</div>\n<footer>")
 	writeMoveForm(buf, i)
@@ -697,6 +734,8 @@ func readerETag(i Item, position int) string {
 	h.Write([]byte(i.SourceAgent))
 	h.Write([]byte{0})
 	h.Write([]byte(strconv.FormatBool(i.Favorite)))
+	h.Write([]byte{0})
+	h.Write([]byte(i.Note))
 	for _, t := range i.Tags {
 		h.Write([]byte{0})
 		h.Write([]byte(t))

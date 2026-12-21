@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"embed"
 	"encoding/hex"
+	"errors"
 	"golang.org/x/net/html"
 	"html/template"
 	"net/http"
@@ -245,10 +246,31 @@ func (s *Store) reader(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Store) move(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
+	limit := int64(4 << 10)
+	if r.PathValue("action") == "note" {
+		limit = 64 << 10
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	back := "/library"
 	var err error
 	switch action := r.PathValue("action"); action {
+	case "note":
+		// A form that failed to parse must not clear the note.
+		if err := r.ParseForm(); err != nil {
+			badInput(w, err)
+			return
+		}
+		note := r.PostForm.Get("note")
+		if r.PostForm.Has("clear") {
+			note = ""
+		}
+		if _, err = s.SetNote(r.Context(), r.PathValue("id"), note); err != nil {
+			var input inputError
+			if errors.As(err, &input) {
+				fail(w, 400, err.Error())
+				return
+			}
+		}
 	case "archive":
 		_, err = s.SetStatus(r.PathValue("id"), "archived")
 	case "restore":

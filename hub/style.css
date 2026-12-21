@@ -723,3 +723,150 @@ article .pick {
     width: 100%;
   }
 }
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 8px 12px;
+  max-width: 74ch;
+  color: var(--ink);
+  background: #fff8e6;
+  border-left: 3px solid #d9a521;
+  border-radius: 0 10px 10px 0;
+  font-size: 15px;
+}
+.note svg {
+  width: 17px;
+  height: 17px;
+  margin-top: 2px;
+  color: #a77b0c;
+}
+.entry .note p {
+  margin: 0;
+  color: inherit;
+  font-style: italic;
+  -webkit-line-clamp: 3;
+}
+.reader .note {
+  margin: -14px 0 32px;
+  padding: 12px 16px;
+  font-size: 0.8em;
+  line-height: 1.55;
+}
+.reader .note p {
+  margin: 0;
+  white-space: pre-line;
+}
+.reader .note svg {
+  margin-top: 4px;
+}
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  margin-top: 10px;
+}
+.foot .tags {
+  margin: 0;
+}
+.annotate summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 14px;
+  list-style: none;
+  border-radius: 6px;
+}
+.annotate summary::-webkit-details-marker {
+  display: none;
+}
+.annotate summary svg {
+  width: 15px;
+  height: 15px;
+}
+.annotate summary:hover,
+.annotate[open] summary {
+  color: var(--blue);
+}
+.annotate summary:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+.foot .annotate[open] {
+  flex-basis: 100%;
+}
+.annotate form {
+  margin-top: 10px;
+  max-width: 74ch;
+}
+.annotate textarea {
+  display: block;
+  width: 100%;
+  min-height: 80px;
+  padding: 10px 12px;
+  font: 15px/1.5 system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  resize: vertical;
+}
+.annotate textarea:focus {
+  outline: 2px solid var(--blue);
+  outline-offset: 0;
+}
+.annotate .row {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.annotate .row button {
+  height: 38px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  background: white;
+  color: var(--ink);
+}
+.annotate .row button:first-child {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: white;
+}
+.reader .annotate {
+  margin: -20px 0 32px;
+  font-size: 16px;
+}
+.reader .note + .annotate {
+  margin-top: -22px;
+}
+[data-theme="dark"] .note {
+  background: #2b2617;
+  border-left-color: #c99a2e;
+}
+[data-theme="dark"] .note svg {
+  color: #ffde92;
+}
+[data-theme="dark"] .annotate .row button {
+  background: #1b273b;
+  color: var(--ink);
+}
+[data-theme="dark"] .annotate .row button:first-child {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #121a28;
+}
+article .annotate form {
+  position: static;
+}

@@ -237,6 +237,9 @@ try {
   for (const part of ["Opening part", "SUBSCRIBER-ONLY", "Added by script", `(<${site}/notes?x=1>)`]) assert.ok(text.includes(part), `${part} missing in ${text}`);
   assert.ok(!/Subscribe to|SECRET/.test(text));
   passed("signed-in article saved in full", result.text);
+  const library = await (await api("/library")).text();
+  assert.ok(library.includes(`<div class="note">`) && library.includes("Read before Friday"), "note missing from the library");
+  passed("extension note shown in the library");
 
   const request = seen.find((r) => r.method === "POST");
   console.log("INFO Chrome sent", JSON.stringify(Object.fromEntries(["origin", "sec-fetch-site", "sec-fetch-mode", "sec-fetch-dest", "cookie", "referer"].map((k) => [k, request.headers[k] ?? null]))));

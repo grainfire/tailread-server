@@ -168,6 +168,7 @@ func Handler(s *Store, login string) http.Handler {
 	mux.HandleFunc("POST /v1/items/{id}/archive", s.mutate)
 	mux.HandleFunc("DELETE /v1/items/{id}", s.mutate)
 	mux.HandleFunc("GET /v1/items/{id}", s.item)
+	mux.HandleFunc("PATCH /v1/items/{id}", s.patch)
 	mux.HandleFunc("GET /v1/items/{id}/text", s.text)
 	mux.HandleFunc("POST /v1/items/{id}/tags", s.retag)
 	mux.HandleFunc("POST /v1/items/{id}/favorite", s.favorite)
@@ -470,6 +471,10 @@ func (s *Store) ingest(w http.ResponseWriter, r *http.Request) {
 	}
 	tags, err := normalizeTags(in.Tags)
 	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	if in.Note, err = normalizeNote(in.Note); err != nil {
 		fail(w, 400, err.Error())
 		return
 	}
