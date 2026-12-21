@@ -21,6 +21,8 @@ open "$TAILREAD_URL/library"
 
 Select a title to read its saved text or PDF. A **Link only** title opens the original site. Use **Archive** in the list or reader to move an item out of the inbox. Select **Restore** in the archive to return it. Search starts in Inbox. Switch to Archive to search archived items with the same query. SQLite FTS5 matches word prefixes in article text, metadata, and extracted PDF text. It indexes saved content once on upgrade and new content at ingest. PDF indexing needs Poppler’s `pdftotext` in PATH or under `/opt/homebrew/bin`. It uses up to 4 MiB of extracted text and skips extraction after eight seconds. Scans without a text layer and failed extractions remain searchable by metadata.
 
+Select **Add note** under an item, or at the top of the reader, to write a short note about it. Select **Edit note** to change it or **Remove note** to clear it. Notes are plain text up to 2000 characters and are included in search.
+
 Select the star on an item to mark it as a favorite. Select **Favorites** or a tag under the tabs to filter the list, and select it again to remove the filter. Selecting several tags shows items that have all of them. Check the boxes beside items to show a bar for tagging, favoriting, or archiving them together. Separate several tags with commas. Deleting is only available from the CLI and the API.
 
 While searching, the banner gives way to the match count for the active tab. Highlighted excerpts focus on the matching passage.
@@ -77,7 +79,7 @@ The setting is saved in `~/.config/tailread/client.json` on Linux and `~/Library
 
 Early clients had a built-in hub address. Current clients need `TAILREAD_URL` or a saved hub.
 
-1. Upgrade the hub first with `install-hub.py --install`. Setup cannot recognize a hub that predates `tailread setup`. On its first start, a hub with tags and favorites upgrades the library in place in one transaction. Existing items keep all their data. An older hub can still open the upgraded library, but it ignores tags and favorites. The `search`, `list`, `read`, `tags`, `tag`, `favorite`, `archive`, and `delete` commands need the upgraded hub.
+1. Upgrade the hub first with `install-hub.py --install`. Setup cannot recognize a hub that predates `tailread setup`. On its first start, a hub with tags and favorites upgrades the library in place in one transaction. Existing items keep all their data. An older hub can still open the upgraded library, but it ignores tags and favorites. Notes need no upgrade, but `tailread note` and editing notes in the library need a hub that supports `PATCH /v1/items/{id}`. The `search`, `list`, `read`, `tags`, `tag`, `favorite`, `archive`, and `delete` commands need the upgraded hub.
 2. On each client, move the old files aside, because the installer does not overwrite files that differ.
 
    ```sh

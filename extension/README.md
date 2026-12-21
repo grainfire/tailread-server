@@ -16,7 +16,7 @@ The computer must be signed in to Tailscale with the hub owner's account. For a 
 
 ## Use
 
-Select the Tailread button or press Alt+Shift+R (Option+Shift+R on a Mac, Alt+Shift+S on Linux). Add a note if you like, then press Enter or select **Save page**. You can close the popup while it saves. The button then shows ✓ for a saved article, ~ if only the link was saved, or ! if the save failed. Change the shortcut at `chrome://extensions/shortcuts`.
+Select the Tailread button or press Alt+Shift+R (Option+Shift+R on a Mac, Alt+Shift+S on Linux). Add a note if you like, such as why you are saving the page. It appears with the item in the library and reader, and you can edit it there later. Then press Enter or select **Save page**. You can close the popup while it saves. The button then shows ✓ for a saved article, ~ if only the link was saved, or ! if the save failed. Change the shortcut at `chrome://extensions/shortcuts`.
 
 ## Access
 

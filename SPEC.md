@@ -12,7 +12,7 @@
 - `title` (string)
 - `source_url` (nullable string)
 - `source_agent` (nullable string, e.g. `codex`, `claude`)
-- `note` (nullable short agent summary / why-this-matters)
+- `note` (nullable plain text, at most 2000 characters: the owner's reminder or context for the item)
 - `status` (`inbox` | `archived` | `deleted`)
 - `body_sha256` (nullable hex SHA-256 of extracted Markdown/text or immutable PDF bytes)
 - `body_bytes` (integer)
@@ -30,6 +30,7 @@
 - `POST /v1/items/{id}/archive` — Idempotent archive (also supports unarchive).
 - `DELETE /v1/items/{id}` — Final deletion (deletion wins over late offline archive).
 - `GET /v1/items/{id}` — One item's metadata, including a deletion tombstone.
+- `PATCH /v1/items/{id}` — Set, replace or clear the item's note.
 - `GET /v1/items/{id}/text` — Readable text for agents: an article's Markdown or a PDF's extracted text layer (empty when the PDF has none).
 - `GET /v1/search` — Search or list inbox and archived items, newest first.
 - `GET /v1/tags` — Tags on inbox and archived items with counts.
@@ -56,6 +57,15 @@
 - `POST /v1/items/{id}/favorite` accepts an empty POST or `{"favorite":true}`. Send `{"favorite":false}` to unmark it. It returns the item.
 - `POST /v1/bulk` takes `{"ids":[...],"action":"...","tags":[...]}`. Actions are `tag`, `untag`, `set` (replace tags), `favorite`, `unfavorite`, `archive`, `restore` and `delete`. Only the tag actions take `tags`. It returns `{"items":[...],"missing":[...]}` with the current state of each item found, once per ID, and the IDs it did not find. Deleted items are returned unchanged. Items that already match keep their `updated_at`.
 - Tags are part of each item's searchable metadata, so a search for a tag also finds the items that carry it.
+
+### Notes
+
+- A note is plain text the owner attaches to an item, such as why it was saved. Send it as `note` on any `POST /v1/items` (JSON for URLs, page HTML and text, or a multipart field beside a PDF).
+- The hub turns CRLF, CR and Unicode line or paragraph separators into `\n`, drops other control characters and trims surrounding space. A blank note is no note. After that, a note may have at most 2000 characters (Unicode code points). A longer note returns 400.
+- `PATCH /v1/items/{id}` takes exactly `{"note":"..."}`. `{"note":""}` or `{"note":null}` clears it. It returns the item. Changing the note updates `updated_at`. The same note again leaves the item unchanged. A deleted item is returned unchanged.
+- Notes are part of each item's searchable metadata. Editing a note updates the search index in the same transaction.
+- Clients must treat notes as untrusted text. The web library escapes them and never renders them as HTML or Markdown.
+- Notes use the `note` column every library version has, so they need no schema upgrade. Older notes longer than 2000 characters are kept until edited.
 
 ### Search and reading for agents
 
