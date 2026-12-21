@@ -67,11 +67,11 @@ func TestScientificCapture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, err := renderText(data, true)
+	body, _, err := renderText(data, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, part := range []string{"<h2>Methods", "<h3>Assay", "CO<sub>2</sub>", "10<sup>3</sup>", "<code>n_total</code>", `href="https://example.org/paper#ref">[1]</a>`} {
+	for _, part := range []string{">Methods</h2>", ">Assay</h3>", "CO<sub>2</sub>", "10<sup>3</sup>", "<code>n_total</code>", `href="https://example.org/paper#ref">[1]</a>`} {
 		if !strings.Contains(string(body), part) {
 			t.Errorf("missing %q in %s", part, body)
 		}
@@ -79,7 +79,7 @@ func TestScientificCapture(t *testing.T) {
 	if strings.Contains(string(body), "javascript:") {
 		t.Fatal(body)
 	}
-	unsafe, err := renderText([]byte("Text <sup onclick='alert(1)'>X</sup> and <script>alert(1)</script>"), false)
+	unsafe, _, err := renderText([]byte("Text <sup onclick='alert(1)'>X</sup> and <script>alert(1)</script>"), false)
 	if err != nil || strings.Contains(string(unsafe), "onclick") || strings.Contains(string(unsafe), "<script") {
 		t.Fatal(unsafe, err)
 	}

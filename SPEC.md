@@ -77,6 +77,7 @@
 ### Web library
 
 - `/library` and `/read/{id}` are pages for people, not an API. When a request there fails and its `Accept` header includes `text/html`, the hub answers with a page and a way back, using the same status code as the JSON error. `/v1` routes always answer with JSON errors, except that opening a missing PDF as a browser document shows the page. The identity check always answers with JSON.
+- The reader lists the sections of an article that has at least 3 headings and 3,000 bytes of text (about 500 English words). It leaves out a first heading that repeats the title, headings without words, and headings inside quotes, tables or code. Heading IDs are `section-1`, `section-2` and so on, in article order, and never contain article text.
 - `back` in a form or a reader address is accepted only for `/library` and `/read/{id}`, and is rebuilt from its parts.
 - `notice` in an address is a random key for a confirmation kept in memory. Undo reverses only the items that action changed, and works once.
 

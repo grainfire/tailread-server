@@ -366,8 +366,117 @@ function setupCopy() {
   }
 }
 
+// Hover, focus and the current section for the contents list. Links jump as usual, so Back
+// works, and the scroll they cause saves the reading position.
+function setupContents() {
+  const contents = document.querySelector(".contents");
+  if (!contents) return () => {};
+  const summary = contents.querySelector("summary");
+  const panel = contents.querySelector(".panel");
+  const marks = [...contents.querySelectorAll(".marks i")];
+  const links = [...contents.querySelectorAll("a")];
+  const headings = links.map((link) => document.querySelector(link.hash));
+  document.querySelector("#size").before(contents);
+  // As in style.css. Other windows show a button in the toolbar.
+  const margin = matchMedia(
+    "(min-width: 1180px) and (hover: hover) and (pointer: fine)",
+  );
+  let current = -1;
+  let chosen = -1; // the last selected entry
+  let over = false; // the pointer is on the list in the margin
+  let timer;
+
+  const reveal = () => {
+    const link = links[Math.max(0, current)];
+    panel.scrollTop =
+      link.offsetTop - (panel.clientHeight - link.offsetHeight) / 2;
+  };
+  const show = () => {
+    if (contents.open) return;
+    contents.open = true;
+    reveal();
+  };
+  const hide = () => {
+    clearTimeout(timer);
+    if (!contents.open) return;
+    if (contents.contains(document.activeElement))
+      summary.focus({ preventScroll: true });
+    contents.open = false;
+  };
+
+  function update() {
+    // The last heading at or above the place a jump puts it, just below the toolbar.
+    let low = 0;
+    let high = headings.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (headings[middle].getBoundingClientRect().top <= 100) low = middle + 1;
+      else high = middle;
+    }
+    let next = low - 1;
+    // The last sections may be too short to reach the toolbar.
+    if (scrollY > 0 && scrollY + innerHeight >= root.scrollHeight - 1) {
+      const top = headings[chosen]?.getBoundingClientRect().top;
+      next = top >= 0 && top < innerHeight ? chosen : headings.length - 1;
+    }
+    if (next === current) return;
+    links[current]?.removeAttribute("aria-current");
+    links[next]?.setAttribute("aria-current", "location");
+    const mark = (index) =>
+      marks[Math.floor((index * marks.length) / links.length)];
+    mark(current)?.classList.remove("on");
+    mark(next)?.classList.add("on");
+    current = next;
+    if (contents.open) reveal();
+  }
+
+  contents.addEventListener("pointerenter", (event) => {
+    // A pressed button means that text is being selected.
+    if (!margin.matches || event.pointerType === "touch" || event.buttons)
+      return;
+    over = true;
+    clearTimeout(timer);
+    timer = setTimeout(show, 80);
+  });
+  contents.addEventListener("pointerleave", () => {
+    if (!over) return;
+    over = false;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (!contents.querySelector(":focus-visible")) hide();
+    }, 300);
+  });
+  contents.addEventListener("focusin", () => {
+    if (margin.matches && summary.matches(":focus-visible")) show();
+  });
+  contents.addEventListener("focusout", ({ relatedTarget }) => {
+    if (relatedTarget && !contents.contains(relatedTarget) && !over) hide();
+  });
+  contents.addEventListener("toggle", () => {
+    if (contents.open) reveal();
+  });
+  panel.addEventListener("click", (event) => {
+    const link = event.target.closest("a");
+    if (!link || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    chosen = links.indexOf(link);
+    if (!over) contents.open = false;
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") hide();
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (!contents.contains(event.target)) contents.open = false;
+  });
+  margin.addEventListener("change", () => {
+    over = false;
+    contents.open = false;
+  });
+  return update;
+}
+
 function setupReader() {
   setupFigures();
+  const follow = setupContents();
   const reader = document.querySelector(".reader");
   const bar = document.querySelector("progress");
   const key = "pending:" + location.pathname;
@@ -406,7 +515,10 @@ function setupReader() {
     localStorage.setItem("size", reader.dataset.size);
     scrollTo(0, position * distance());
   };
-  const update = () => (bar.value = distance() ? ratio() * 100 : 100);
+  const update = () => {
+    bar.value = distance() ? ratio() * 100 : 100;
+    follow();
+  };
   addEventListener("load", () => {
     const pending = localStorage.getItem(key);
     if (!location.hash)

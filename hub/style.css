@@ -1321,3 +1321,221 @@ html:has(.notice) {
 html:has(.notice):has(.pick:checked) {
   scroll-padding-bottom: 170px;
 }
+/* The contents list. Without ui.js it is a disclosure below the title. */
+.contents {
+  font: 15px/1.4 system-ui, sans-serif;
+}
+.contents summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+  border-radius: 24px;
+}
+.contents summary::-webkit-details-marker,
+.contents .marks {
+  display: none;
+}
+.contents ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.contents ol ol {
+  padding-left: 14px;
+}
+.contents a {
+  display: block;
+  padding: 11px 12px;
+  color: var(--ink);
+  font-weight: 400;
+  border-radius: 8px;
+}
+.contents ol ol a {
+  color: var(--muted);
+}
+.contents a:hover {
+  color: var(--blue);
+  background: var(--hover);
+  text-decoration: none;
+}
+.contents a[aria-current] {
+  color: var(--blue);
+  background: var(--active);
+}
+.contents a:focus-visible {
+  outline-offset: -2px;
+}
+.contents a span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.reader .contents {
+  margin: -16px 0 28px;
+}
+.reader .contents .panel {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 8px;
+}
+/* ui.js moves the list to the toolbar. */
+:root[data-theme] .reader .contents {
+  display: none;
+}
+.tools .bar {
+  position: relative;
+}
+.tools .contents {
+  margin-left: auto;
+}
+.tools .contents + #size {
+  margin-left: 0;
+}
+.tools .contents summary {
+  justify-content: center;
+  width: 44px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.tools .contents summary:hover,
+.tools .contents[open] summary {
+  color: var(--blue);
+  background: var(--hover);
+}
+.tools .contents summary span:not(.marks) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.tools .contents .panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: min(400px, 100%);
+  max-height: min(520px, 100vh - 160px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 8px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: var(--shadow);
+}
+/* Room for one more button on a phone. */
+.tools .bar > a {
+  white-space: nowrap;
+}
+@media (max-width: 450px) {
+  .tools .contents + #size {
+    justify-content: center;
+    width: 44px;
+    padding: 0;
+  }
+}
+@media (max-width: 374px) {
+  .tools .bar:has(.contents) {
+    gap: 4px;
+  }
+  .tools .bar:has(.contents) > a {
+    gap: 5px;
+  }
+  .tools .contents summary,
+  .tools .contents ~ :is(#size, .theme) {
+    width: 38px;
+  }
+  .tools .contents ~ form button {
+    padding: 0 8px;
+  }
+}
+/* Beside the article where a mouse can reach it: one quiet mark for each section. The list
+   opens over the marks and stays in the margin. The article is 690px wide. */
+@media (min-width: 1180px) and (hover: hover) and (pointer: fine) {
+  .tools .contents {
+    position: fixed;
+    top: calc(50% + 34px);
+    right: calc(50% + 345px + 16px);
+    transform: translateY(-50%);
+    font-size: 14px;
+  }
+  .tools .contents + #size {
+    margin-left: auto;
+  }
+  .tools .contents summary,
+  .tools .contents summary:hover,
+  .tools .contents[open] summary {
+    width: 56px;
+    min-height: 96px;
+    justify-content: flex-end;
+    padding-right: 16px;
+    border-color: transparent;
+    background: none;
+  }
+  .contents summary svg {
+    display: none;
+  }
+  .contents .marks {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    max-height: 46vh;
+  }
+  .marks i {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex: 0 1 11px;
+    min-height: 0;
+    width: 18px;
+  }
+  .marks i::before {
+    content: "";
+    width: 100%;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--control);
+    opacity: 0.45;
+  }
+  .marks .sub {
+    width: 12px;
+  }
+  .marks .deep {
+    width: 7px;
+  }
+  .marks .on::before {
+    height: 3px;
+    background: var(--ink);
+    opacity: 1;
+  }
+  .tools .contents .panel {
+    top: 50%;
+    transform: translateY(-50%);
+    width: min(320px, 50vw - 345px - 36px);
+    max-height: min(640px, 100vh - 120px);
+  }
+  .contents a {
+    padding: 7px 10px;
+  }
+  /* The list covers the marks, so it shows their focus. */
+  .contents summary:focus-visible + .panel {
+    outline: 2px solid var(--blue);
+    outline-offset: 2px;
+  }
+}
+@media (min-width: 1180px) and (prefers-reduced-motion: no-preference) {
+  .tools .contents[open] .panel {
+    animation: appear 0.12s ease-out;
+  }
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}

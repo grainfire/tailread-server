@@ -23,7 +23,7 @@ func TestReader(t *testing.T) {
 	}
 	for _, tc := range []struct{ raw, html string }{
 		{"## Hello\n\n**World**\n\n<script>attack()</script>", "<strong>World</strong>"},
-		{"<html><body><h2>Hello</h2><p>World</p><script>attack()</script></body></html>", "<h2>Hello</h2>"},
+		{"<html><body><h2>Hello</h2><p>World</p><script>attack()</script></body></html>", ">Hello</h2>"},
 		{"Introduction\n\n\nThis is a test.\n\n\nvar a [4]int\na[0] = 1", "<pre><code>var a [4]int"},
 	} {
 		i, err := s.Put(Item{Title: "Test <x>", Kind: "article", SourceURL: "https://example.org"}, []byte(tc.raw))

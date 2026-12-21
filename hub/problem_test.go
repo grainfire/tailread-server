@@ -105,7 +105,7 @@ func TestDarkColorsMatch(t *testing.T) {
 }
 
 func TestTablesKeepAlignmentWithoutInlineStyle(t *testing.T) {
-	body, err := renderText([]byte("| a | b |\n| --- | ---: |\n| 1 | 2 |\n"), false)
+	body, _, err := renderText([]byte("| a | b |\n| --- | ---: |\n| 1 | 2 |\n"), false)
 	if err != nil || strings.Contains(string(body), "style=") || !strings.Contains(string(body), `<td align="right">2</td>`) {
 		t.Fatal(body, err)
 	}

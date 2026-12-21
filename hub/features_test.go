@@ -61,7 +61,7 @@ func TestScientificTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, err := renderText([]byte(articleText(n)), true)
+	body, _, err := renderText([]byte(articleText(n)), true)
 	if err != nil || !strings.Contains(string(body), "<td>45%</td>") || !strings.Contains(string(body), "Efficacy") {
 		t.Fatal(body, err)
 	}

@@ -182,13 +182,16 @@ done:
 	return hostPort
 }
 
+// Page titles often end with one of these and the name of the site.
+var titleSeparators = []string{" - ", " | ", " – ", " — "}
+
 func displaySourceAndTitle(i Item) (source, title string) {
 	host := extractHost(i.SourceURL)
 	if host != "" {
 		source = strings.TrimPrefix(host, "www.")
 		site, _, _ := strings.Cut(source, ".")
 		title = i.Title
-		for _, sep := range []string{" - ", " | ", " – ", " — "} {
+		for _, sep := range titleSeparators {
 			if pos := strings.LastIndex(i.Title, sep); pos > 0 {
 				tail := i.Title[pos+len(sep):]
 				if hasWordFold(tail, site) {
@@ -714,7 +717,7 @@ func renderLibraryView(buf *bytes.Buffer, v libraryView) {
 	buf.WriteString("\n<footer><a class=\"connect-link\" href=\"/connect\">Connect a device</a></footer></main></body></html>")
 }
 
-func renderReaderPage(buf *bytes.Buffer, i Item, position int, bodyHTML string, minutes int, list string) {
+func renderReaderPage(buf *bytes.Buffer, i Item, position int, body *renderedArticle, list string) {
 	var numBuf [20]byte
 	source, title := displaySourceAndTitle(i)
 	buf.WriteString(htmlHeadPrefix)
@@ -754,7 +757,7 @@ func renderReaderPage(buf *bytes.Buffer, i Item, position int, bodyHTML string, 
 		writeEscapedHTML(buf, source)
 		buf.WriteString("</strong>")
 	}
-	buf.Write(strconv.AppendInt(numBuf[:0], int64(minutes), 10))
+	buf.Write(strconv.AppendInt(numBuf[:0], int64(body.minutes), 10))
 	buf.WriteString(" min read")
 	writeTagList(buf, libraryView{Status: i.Status}, i.Tags)
 	buf.WriteString("</div>\n<h1>")
@@ -762,8 +765,9 @@ func renderReaderPage(buf *bytes.Buffer, i Item, position int, bodyHTML string, 
 	buf.WriteString("</h1>\n")
 	writeReaderNote(buf, i.Note)
 	writeNoteEditor(buf, i, here)
+	writeContents(buf, i, body.sections)
 	buf.WriteString("\n<div class=\"prose\">")
-	buf.WriteString(bodyHTML)
+	buf.WriteString(body.html)
 	buf.WriteString("</div>\n<footer>")
 	writeMoveForm(buf, i, back)
 	buf.WriteString("</footer>\n" + htmlDock + "</div></main>\n<dialog id=\"viewer\" aria-label=\"Enlarged figure\">\n<div class=\"controls\"><button id=\"zoom\" type=\"button\">Zoom in</button><button id=\"dismiss\" type=\"button\" autofocus>Close</button></div>\n<div class=\"canvas\" tabindex=\"0\"><img alt=\"\"></div>\n<p id=\"caption\"></p>\n</dialog></body></html>")
@@ -798,9 +802,15 @@ func countWords(data []byte) int {
 	return n
 }
 
+// readerFormat is part of every reader ETag. Raise it when the reader's HTML changes, so that
+// browsers do not keep a page from the previous version.
+const readerFormat = "2"
+
 // readerETag builds a strong ETag for a rendered reader page without touching disk.
 func readerETag(i Item, position int, list string) string {
 	h := sha256.New()
+	h.Write([]byte(readerFormat))
+	h.Write([]byte{0})
 	h.Write([]byte(i.BodySHA256))
 	h.Write([]byte{0})
 	h.Write([]byte(i.Status))
@@ -838,10 +848,11 @@ type renderKey struct {
 }
 
 type renderedArticle struct {
-	key     renderKey
-	html    string
-	minutes int
-	size    int
+	key      renderKey
+	html     string
+	sections []section
+	minutes  int
+	size     int
 }
 
 type renderCache struct {
@@ -862,19 +873,22 @@ func newRenderCache(maxItems, maxBytes int) *renderCache {
 	}
 }
 
-func (c *renderCache) get(k renderKey) (string, int, bool) {
+func (c *renderCache) get(k renderKey) *renderedArticle {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if el, ok := c.entries[k]; ok {
 		c.ll.MoveToFront(el)
-		ent := el.Value.(*renderedArticle)
-		return ent.html, ent.minutes, true
+		return el.Value.(*renderedArticle)
 	}
-	return "", 0, false
+	return nil
 }
 
-func (c *renderCache) put(k renderKey, html string, minutes int) {
-	size := len(html) + len(k.digest) + 64
+func (c *renderCache) put(ent *renderedArticle) {
+	k := ent.key
+	size := len(ent.html) + len(k.digest) + 64
+	for _, s := range ent.sections {
+		size += len(s.title) + 24
+	}
 	if size > c.maxBytes/2 {
 		return
 	}
@@ -891,7 +905,7 @@ func (c *renderCache) put(k renderKey, html string, minutes int) {
 		delete(c.entries, old.key)
 		c.bytes -= old.size
 	}
-	ent := &renderedArticle{key: k, html: html, minutes: minutes, size: size}
+	ent.size = size
 	c.entries[k] = c.ll.PushFront(ent)
 	c.bytes += size
 }

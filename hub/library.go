@@ -188,11 +188,12 @@ var markdown = goldmark.New(goldmark.WithExtensions(extension.NewTable(extension
 
 var htmlStart = regexp.MustCompile(`(?i)^\s*<(?:!doctype|html|body|main|article|div|p|h[1-6])(?:\s|>)`)
 
-func renderText(data []byte, webArticle bool) (template.HTML, error) {
+// renderText returns the article as HTML and its sections.
+func renderText(data []byte, webArticle bool) (template.HTML, []section, error) {
 	if htmlStart.Match(data) {
 		root, err := html.Parse(bytes.NewReader(data))
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		data = []byte(articleText(root))
 		webArticle = true
@@ -203,10 +204,11 @@ func renderText(data []byte, webArticle bool) (template.HTML, error) {
 
 	var buf bytes.Buffer
 	buf.Grow(len(data)*5/4 + 256)
-	if err := markdown.Convert(data, &buf); err != nil {
-		return "", err
+	sections, err := parseMarkdown(data, &buf)
+	if err != nil {
+		return "", nil, err
 	}
-	return template.HTML(buf.String()), nil
+	return template.HTML(buf.String()), sections, nil
 }
 
 func (s *Store) reader(w http.ResponseWriter, r *http.Request) {
@@ -233,8 +235,8 @@ func (s *Store) reader(w http.ResponseWriter, r *http.Request) {
 	}
 	webArticle := i.SourceURL != ""
 	rk := renderKey{digest: i.BodySHA256, webArticle: webArticle}
-	bodyHTML, minutes, ok := s.rendered.get(rk)
-	if !ok {
+	body := s.rendered.get(rk)
+	if body == nil {
 		path, err := s.blobPath(i.BodySHA256)
 		if failed(w, err) {
 			return
@@ -243,17 +245,16 @@ func (s *Store) reader(w http.ResponseWriter, r *http.Request) {
 		if failed(w, err) {
 			return
 		}
-		rendered, err := renderText(data, webArticle)
+		rendered, sections, err := renderText(data, webArticle)
 		if failed(w, err) {
 			return
 		}
-		bodyHTML = string(rendered)
-		minutes = max(1, (countWords(data)+219)/220)
-		s.rendered.put(rk, bodyHTML, minutes)
+		body = &renderedArticle{key: rk, html: string(rendered), sections: sections, minutes: max(1, (countWords(data)+219)/220)}
+		s.rendered.put(body)
 	}
-	buf := getRenderBuf(len(bodyHTML) + 2048)
+	buf := getRenderBuf(len(body.html) + 2048 + 160*len(body.sections))
 	defer putRenderBuf(buf)
-	renderReaderPage(buf, i, position, bodyHTML, minutes, list)
+	renderReaderPage(buf, i, position, body, list)
 	if noted {
 		serveNoticed(w, r, buf.Bytes(), note, readerLink(i.ID, list))
 		return

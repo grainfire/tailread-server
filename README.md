@@ -39,6 +39,7 @@ Tailread is one small Go program that builds on the Tailscale network you alread
 - **Notes.** Attach a short note when you save, such as why it matters. Notes show on each card and at the top of the reader, you can edit them in the library, and search finds them.
 - **Tags and favorites.** Tag and star items, filter by them, and select several items to tag, favorite, or archive at once.
 - **Comfortable reading.** Use dark mode, adjustable text, and zoomable figures. Your place in an article syncs between devices.
+- **Contents for long articles.** Point at the marks beside the text, or use the contents button on a phone, to jump to a section.
 - **Private by default.** The hub listens only on its own computer. Tailscale Serve makes it available to your tailnet, and the hub accepts only your Tailscale login.
 
 ## Quick start
