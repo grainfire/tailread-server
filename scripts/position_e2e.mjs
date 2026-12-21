@@ -12,22 +12,29 @@ try {
   buildHub();
   const base = `http://127.0.0.1:${(await startHub("data")).port}`;
   const cdp = await startChrome();
-  const { targetId } = await cdp("Target.createTarget", { url: "about:blank" });
-  const page = await attach(cdp, targetId);
-  const run = page.evaluate;
-  await page.send("Page.enable");
-  await page.send("Network.enable");
-  await page.send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 900, deviceScaleFactor: 1, mobile: false });
-
   // Every request pauses here. rule() returns "fail" to break it or a promise to hold it.
   let rule = () => undefined;
-  cdp.on("Fetch.requestPaused", async ({ requestId, request, responseStatusCode }) => {
+  cdp.on("Fetch.requestPaused", async ({ requestId, request, responseStatusCode }, sessionId) => {
     const stage = responseStatusCode ? "answered" : "sent";
     const verdict = await rule(request, stage);
     const [method, params] = verdict === "fail" ? ["Fetch.failRequest", { errorReason: "ConnectionFailed" }] : ["Fetch.continueRequest", {}];
-    await page.send(method, { requestId, ...params }).catch(() => {}); // its page may be gone
+    await cdp(method, { requestId, ...params }, sessionId).catch(() => {}); // its page may be gone
   });
-  await page.send("Fetch.enable", { patterns: [{ urlPattern: "*/read/*", requestStage: "Request" }, { urlPattern: "*/read/*", requestStage: "Response" }] });
+
+  // A new tab in its own browser context, so storage, popups and kept pages of one check cannot
+  // reach the next one.
+  let page, context;
+  const run = (expression) => page.evaluate(expression);
+  const fresh = async () => {
+    if (context) await cdp("Target.disposeBrowserContext", { browserContextId: context });
+    ({ browserContextId: context } = await cdp("Target.createBrowserContext"));
+    const { targetId } = await cdp("Target.createTarget", { url: "about:blank", browserContextId: context });
+    page = await attach(cdp, targetId);
+    await page.send("Page.enable");
+    await page.send("Network.enable");
+    await page.send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 900, deviceScaleFactor: 1, mobile: false });
+    await page.send("Fetch.enable", { patterns: ["Request", "Response"].map((requestStage) => ({ urlPattern: "*/read/*", requestStage })) });
+  };
   const gate = () => {
     const it = {};
     it.wait = new Promise((resolve) => (it.open = resolve));
@@ -69,7 +76,7 @@ try {
   // nothing in a page that is about to be replaced.
   const saves = new Set();
   let answers = 0;
-  cdp.on("Network.requestWillBeSent", ({ requestId, request }) => isSave(request) && saves.add(requestId));
+  cdp.on("Network.requestWillBeSent", ({ requestId, request }, sessionId) => sessionId === page.sessionId && isSave(request) && saves.add(requestId));
   cdp.on("Network.loadingFinished", ({ requestId }) => saves.delete(requestId) && answers++);
   const acknowledged = (count = 1) => until("the answers", () => answers >= count);
 
@@ -224,6 +231,8 @@ try {
     let good = 0;
     for (let k = 0; k < rounds; k++) {
       rule = () => undefined;
+      await fresh();
+      saves.clear();
       await open("/library");
       await article();
       answers = 0;
