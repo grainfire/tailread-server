@@ -33,7 +33,7 @@ Select **Enlarge** on a saved figure, then **Zoom in** to inspect details. Scrol
 
 New HTML captures retain heading levels, inline code, emphasis, superscripts, subscripts, and public web links that survive article extraction. Citation links open the original source. Tailread converts basic tables to Markdown and saves static PNG, JPEG, GIF, and WebP figures found by Readability. It attempts up to 12 images with a combined 12-second timeout, 4 MiB per image, and 12 MiB of saved images per article. Interactive charts and complex table layouts may require the original page. Existing articles keep their original bodies.
 
-In the reader, select **Aa** to cycle through text sizes. The browser remembers your choice. Stop the server with Ctrl+C. Run `unset TAILREAD_URL` to return to your saved hub.
+In the reader, select **Aa** to change the size, font, and color of the text. **Reset** restores the defaults. The browser remembers your choices. Stop the server with Ctrl+C. Run `unset TAILREAD_URL` to return to your saved hub.
 
 ## Install a hub on a Mac
 

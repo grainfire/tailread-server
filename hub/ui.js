@@ -6,6 +6,26 @@ function theme() {
 }
 theme();
 system.addEventListener("change", theme);
+
+// Text choices for the reader, as in style.css. "small", "normal" and "large" are what older
+// versions saved, so they keep their names. A custom color is saved as #rrggbb.
+const sizes =
+  "tiny small compact normal roomy large larger huge giant".split(" ");
+const fonts = ["serif", "sans", "mono", "readable"];
+const colors = ["default", "strong", "soft", "brown", "green", "plum"];
+function look() {
+  const choice = (name, known, normal) => {
+    const value = localStorage.getItem(name);
+    return known.includes(value) ? value : normal;
+  };
+  root.dataset.size = choice("size", sizes, "normal");
+  root.dataset.font = choice("font", fonts, "serif");
+  const color = localStorage.getItem("color");
+  const custom = /^#[0-9a-f]{6}$/.test(color);
+  root.dataset.color = custom ? "custom" : choice("color", colors, "default");
+  if (custom) root.style.setProperty("--custom", color);
+}
+look();
 document.addEventListener("DOMContentLoaded", () => {
   const toggle = document.querySelector(".theme");
   const update = () =>
@@ -376,7 +396,7 @@ function setupContents() {
   const marks = [...contents.querySelectorAll(".marks i")];
   const links = [...contents.querySelectorAll("a")];
   const headings = links.map((link) => document.querySelector(link.hash));
-  document.querySelector("#size").before(contents);
+  document.querySelector(".look").before(contents);
   // As in style.css. Other windows show a button in the toolbar.
   const margin = matchMedia(
     "(min-width: 1180px) and (hover: hover) and (pointer: fine)",
@@ -474,6 +494,144 @@ function setupContents() {
   return update;
 }
 
+// Returns a function that changes the layout while the text below the toolbar stays there.
+function keepPassage(reader, done) {
+  const bar = document.querySelector(".tools");
+  let place; // kept between changes, so that going back and forth does not drift
+  const find = () => {
+    const line = bar.getBoundingClientRect().bottom + 8;
+    const below = (part) => part.getBoundingClientRect().bottom > line;
+    const block = [
+      ...reader.querySelectorAll(":scope > :not(.prose), .prose > *"),
+    ].find(below);
+    if (!block || block.getBoundingClientRect().top >= line) return block;
+    // The block began above the toolbar, so find its first character below it.
+    const text = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    while (text.nextNode()) {
+      const node = text.currentNode;
+      range.selectNodeContents(node);
+      if (!below(range)) continue;
+      let low = 0;
+      let high = node.length - 1;
+      while (low < high) {
+        const middle = (low + high) >> 1;
+        range.setEnd(node, middle + 1);
+        if (below(range)) high = middle;
+        else low = middle + 1;
+      }
+      range.setEnd(node, low + 1);
+      range.setStart(node, low);
+      return range;
+    }
+    return block;
+  };
+  return (change) => {
+    if (!place || place.scroll !== scrollY) {
+      const part = find();
+      place = { part, top: part?.getBoundingClientRect().top };
+    }
+    change();
+    if (place.part)
+      scrollBy(0, place.part.getBoundingClientRect().top - place.top);
+    place.scroll = scrollY;
+    done();
+  };
+}
+
+// The text appearance panel. keep() runs a change without losing the reader's place.
+function setupLook(keep) {
+  const area = document.querySelector(".look");
+  const button = area.querySelector("#look");
+  const panel = area.querySelector("#look-panel");
+  const status = panel.querySelector("#look-status");
+  const picker = panel.querySelector("[type=color]");
+  const steps = [...panel.querySelectorAll("[data-step]")];
+  const color = (name) => getComputedStyle(root).getPropertyValue(name).trim();
+  const luminance = (hex) => {
+    const [r, g, b] = [1, 3, 5].map((at) => {
+      const part = parseInt(hex.slice(at, at + 2), 16) / 255;
+      return part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrast = (one, two) => {
+    const [dark, light] = [luminance(one), luminance(two)].sort((a, b) => a - b);
+    return (light + 0.05) / (dark + 0.05);
+  };
+  // Tables have the second background.
+  const readable = () =>
+    ["--paper", "--inset"].every(
+      (back) => contrast(color("--custom"), color(back)) >= 4.5,
+    );
+  const size = () => sizes.indexOf(root.dataset.size);
+
+  function sync(message = "") {
+    const { font, color: chosen } = root.dataset;
+    panel.querySelector(`[name=font][value=${font}]`).checked = true;
+    panel.querySelector(`[name=color][value=${chosen}]`).checked = true;
+    panel.querySelector("output").textContent =
+      parseFloat(color("--size")) + " px";
+    for (const step of steps)
+      step.setAttribute(
+        "aria-disabled",
+        !sizes[size() + Number(step.dataset.step)],
+      );
+    const custom = chosen === "custom";
+    picker.hidden = !custom;
+    if (custom) picker.value = color("--custom");
+    if (custom && !readable())
+      message = `Hard to read on this background. Try a ${root.dataset.theme === "dark" ? "lighter" : "darker"} color.`;
+    // Screen readers announce every change, so leave the same text alone.
+    if (status.textContent !== message) status.textContent = message;
+  }
+  const set = (name, value) => {
+    localStorage.setItem(name, value);
+    keep(look);
+    sync();
+  };
+
+  const show = (open) => {
+    panel.hidden = !open;
+    button.setAttribute("aria-expanded", open);
+    if (open) sync();
+  };
+  button.onclick = () => show(panel.hidden);
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || panel.hidden) return;
+    show(false);
+    button.focus({ preventScroll: true });
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (!area.contains(event.target)) show(false);
+  });
+  area.addEventListener("focusout", ({ relatedTarget }) => {
+    if (relatedTarget && !area.contains(relatedTarget)) show(false);
+  });
+  for (const step of steps)
+    step.onclick = () => {
+      const next = sizes[size() + Number(step.dataset.step)];
+      if (next) set("size", next);
+    };
+  panel.addEventListener("change", ({ target }) => {
+    if (target.type !== "radio") return;
+    // A custom color starts from the last one, or else from the color on the page.
+    const value =
+      target.value === "custom"
+        ? color("--custom") || color("--text") || color("--prose")
+        : target.value;
+    set(target.name, value);
+  });
+  picker.oninput = () => set("color", picker.value);
+  panel.querySelector(".reset").onclick = () => {
+    for (const name of ["size", "font", "color"]) localStorage.removeItem(name);
+    keep(look);
+    sync("Defaults restored.");
+  };
+  system.addEventListener("change", () => sync());
+  addEventListener("resize", () => sync());
+}
+
 function setupReader() {
   setupFigures();
   const follow = setupContents();
@@ -530,19 +688,12 @@ function setupReader() {
       JSON.stringify({ value: next, at: Date.now(), replaces: [] }),
     );
   }
-  reader.dataset.size = localStorage.getItem("size") || "normal";
-  document.querySelector("#size").onclick = () => {
-    const position = ratio();
-    reader.dataset.size = { normal: "large", large: "small", small: "normal" }[
-      reader.dataset.size
-    ];
-    localStorage.setItem("size", reader.dataset.size);
-    scrollTo(0, position * distance());
-  };
   const update = () => {
     bar.value = distance() ? ratio() * 100 : 100;
     follow();
   };
+  let moved = update;
+  setupLook(keepPassage(reader, () => moved()));
   addEventListener("load", () => {
     // This device's place wins if the page was requested before it was saved, or if the hub
     // still has a position that it replaces. Otherwise another device has moved on.
@@ -566,16 +717,13 @@ function setupReader() {
         save();
       }
     };
-    addEventListener(
-      "scroll",
-      () => {
-        update();
-        dirty = true;
-        clearTimeout(timer);
-        timer = setTimeout(flush, 1200);
-      },
-      { passive: true },
-    );
+    moved = () => {
+      update();
+      dirty = true;
+      clearTimeout(timer);
+      timer = setTimeout(flush, 1200);
+    };
+    addEventListener("scroll", moved, { passive: true });
     if (pending) flush();
     addEventListener("pagehide", flush);
     document.addEventListener("visibilitychange", () => {

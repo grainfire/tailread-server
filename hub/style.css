@@ -15,6 +15,11 @@
   --hover: #ebf2ff;
   --active: #e4edff;
   --prose: #202d41;
+  --strong: #000000;
+  --soft: #566273;
+  --brown: #6b4423;
+  --green: #22543d;
+  --plum: #712b52;
   --logo-line: white;
   --star: #966a00;
   --toggle: #172643;
@@ -49,6 +54,11 @@
   --hover: #293c5a;
   --active: #22355a;
   --prose: #d8e2f0;
+  --strong: #ffffff;
+  --soft: #a3afc0;
+  --brown: #e0c29a;
+  --green: #a5d6b4;
+  --plum: #e8b4cf;
   --logo-line: #121a28;
   --star: #ffde92;
   --toggle: #ffde92;
@@ -83,6 +93,11 @@
     --hover: #293c5a;
     --active: #22355a;
     --prose: #d8e2f0;
+    --strong: #ffffff;
+    --soft: #a3afc0;
+    --brown: #e0c29a;
+    --green: #a5d6b4;
+    --plum: #e8b4cf;
     --logo-line: #121a28;
     --star: #ffde92;
   --toggle: #ffde92;
@@ -99,6 +114,72 @@
     --sun: block;
     --moon: none;
   }
+}
+/* Text choices in the reader. ui.js sets the attributes before the first paint. Without a choice
+   --text is not set. */
+html {
+  --serif: Georgia, serif;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono:
+    ui-monospace, Menlo, "Cascadia Mono", Consolas, "Roboto Mono",
+    "DejaVu Sans Mono", "Liberation Mono", monospace;
+  /* The extra space keeps it apart from --sans where only one sans is installed. */
+  --readable:
+    "Atkinson Hyperlegible Next", "Atkinson Hyperlegible", Verdana,
+    "DejaVu Sans", "Noto Sans", sans-serif;
+  --face: var(--serif);
+  --size: 21px;
+}
+[data-font="sans"] {
+  --face: var(--sans);
+}
+[data-font="mono"] {
+  --face: var(--mono);
+}
+[data-font="readable"] {
+  --face: var(--readable);
+}
+[data-color="strong"] {
+  --text: var(--strong);
+}
+[data-color="soft"] {
+  --text: var(--soft);
+}
+[data-color="brown"] {
+  --text: var(--brown);
+}
+[data-color="green"] {
+  --text: var(--green);
+}
+[data-color="plum"] {
+  --text: var(--plum);
+}
+[data-color="custom"] {
+  --text: var(--custom);
+}
+[data-size="tiny"] {
+  --size: 16px;
+}
+[data-size="small"] {
+  --size: 18px;
+}
+[data-size="compact"] {
+  --size: 19.5px;
+}
+[data-size="roomy"] {
+  --size: 23px;
+}
+[data-size="large"] {
+  --size: 25px;
+}
+[data-size="larger"] {
+  --size: 28px;
+}
+[data-size="huge"] {
+  --size: 32px;
+}
+[data-size="giant"] {
+  --size: 37px;
 }
 * {
   box-sizing: border-box;
@@ -328,8 +409,10 @@ button:hover {
   font-weight: 550;
   color: var(--blue);
 }
-#size {
+.look {
   margin-left: auto;
+}
+#look {
   font: 22px Georgia;
 }
 progress {
@@ -351,13 +434,7 @@ progress::-webkit-progress-value {
 .reader {
   max-width: 690px;
   padding: clamp(36px, 7vw, 80px) 0;
-  font-size: 21px;
-}
-.reader[data-size="large"] {
-  font-size: 25px;
-}
-.reader[data-size="small"] {
-  font-size: 18px;
+  font-size: var(--size);
 }
 .reader h1 {
   font-size: clamp(33px, 5vw, 49px);
@@ -365,11 +442,24 @@ progress::-webkit-progress-value {
   margin: 18px 0 24px;
   padding-bottom: 28px;
   border-bottom: 1px solid var(--line);
+  color: var(--text, var(--ink));
 }
 .prose {
-  font-family: Georgia, serif;
   line-height: 1.74;
-  color: var(--prose);
+  color: var(--text, var(--prose));
+}
+.reader h1,
+.prose,
+.prose h2 {
+  font-family: var(--face);
+}
+/* Headings are set tightly for Georgia. */
+[data-font]:not([data-font="serif"]) .reader :is(h1, h2) {
+  letter-spacing: -0.01em;
+}
+[data-font="readable"] .prose {
+  letter-spacing: 0.02em;
+  word-spacing: 0.08em;
 }
 .prose :is(h1, h2, h3) {
   font-size: 1.46em;
@@ -395,12 +485,21 @@ progress::-webkit-progress-value {
 /* Cells keep whole words and the table scrolls sideways instead. */
 .prose table {
   padding: 6px 10px;
-  font: 16px/1.45 system-ui, sans-serif;
+  font: max(16px, 0.762em)/1.45 system-ui, sans-serif;
   border-collapse: collapse;
   overflow-wrap: normal;
 }
 .prose code {
   font-size: 0.82em;
+}
+/* Code keeps the theme's color and its own spacing. */
+.prose :is(pre, code) {
+  color: var(--prose);
+  letter-spacing: normal;
+  word-spacing: normal;
+}
+.prose a code {
+  color: inherit;
 }
 .prose blockquote {
   border-left: 3px solid #7896de;
@@ -496,13 +595,33 @@ footer button {
   /* About 45 characters a line at the normal size. */
   .reader {
     padding-top: 24px;
-    font-size: 17px;
   }
-  .reader[data-size="large"] {
-    font-size: 20px;
+  html {
+    --size: 17px;
   }
-  .reader[data-size="small"] {
-    font-size: 15.5px;
+  [data-size="tiny"] {
+    --size: 14px;
+  }
+  [data-size="small"] {
+    --size: 15.5px;
+  }
+  [data-size="compact"] {
+    --size: 16px;
+  }
+  [data-size="roomy"] {
+    --size: 18.5px;
+  }
+  [data-size="large"] {
+    --size: 20px;
+  }
+  [data-size="larger"] {
+    --size: 22px;
+  }
+  [data-size="huge"] {
+    --size: 25px;
+  }
+  [data-size="giant"] {
+    --size: 28px;
   }
   .prose {
     line-height: 1.65;
@@ -532,7 +651,7 @@ form[role="search"] {
   stroke: var(--logo-line);
 }
 /* These need ui.js, which sets data-theme. */
-:root:not([data-theme]) :is(.theme, #size) {
+:root:not([data-theme]) :is(.theme, .look) {
   display: none;
 }
 .empty a {
@@ -620,7 +739,7 @@ mark {
 }
 .prose pre {
   padding: 14px 16px;
-  font-size: 15px;
+  font-size: max(15px, 0.714em);
   line-height: 1.5;
   overflow-wrap: normal;
   tab-size: 4;
@@ -1393,7 +1512,7 @@ html:has(.notice):has(.pick:checked) {
 .tools .contents {
   margin-left: auto;
 }
-.tools .contents + #size {
+.tools .contents + .look {
   margin-left: 0;
 }
 .tools .contents summary {
@@ -1429,12 +1548,183 @@ html:has(.notice):has(.pick:checked) {
   border-radius: 16px;
   box-shadow: var(--shadow);
 }
+/* The text appearance panel, in the same place as the contents list on a phone. */
+#look[aria-expanded="true"] {
+  color: var(--blue);
+  background: var(--hover);
+}
+#look-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: min(356px, 100%);
+  max-height: calc(100vh - 92px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 14px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: var(--shadow);
+  font-size: 15px;
+}
+@supports (height: 1dvh) {
+  #look-panel {
+    max-height: calc(100dvh - 92px);
+  }
+}
+#look-panel button {
+  justify-content: center;
+  border-color: var(--control);
+  background: var(--paper);
+}
+#look-panel button:hover {
+  background: var(--hover);
+}
+#look-panel [aria-disabled="true"] {
+  color: var(--muted);
+  border-color: var(--line);
+  background: none;
+  cursor: default;
+}
+.sizes {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  align-items: center;
+  text-align: center;
+}
+.sizes output {
+  font-variant-numeric: tabular-nums;
+}
+.sizes button {
+  font: 15px Georgia;
+}
+.sizes button:last-child {
+  font-size: 24px;
+}
+#look-panel fieldset {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  min-width: 0;
+  margin: 12px 0 0;
+  padding: 0;
+  border: 0;
+}
+#look-panel .colors {
+  grid-template-columns: 1fr 1fr 1fr;
+}
+#look-panel legend {
+  padding: 0 0 6px;
+  color: var(--muted);
+  font-size: 14px;
+}
+#look-panel label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  cursor: pointer;
+}
+#look-panel label:hover {
+  background: var(--hover);
+}
+#look-panel label:has(:checked) {
+  border-color: var(--blue);
+  background: var(--active);
+  box-shadow: inset 0 0 0 1px var(--blue);
+}
+#look-panel label:has(:focus-visible) {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+#look-panel [type="radio"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+#look-panel .fonts label {
+  justify-content: center;
+}
+.fonts .serif {
+  font-family: var(--serif);
+}
+.fonts .sans {
+  font-family: var(--sans);
+}
+.fonts .mono {
+  font-family: var(--mono);
+}
+.fonts .readable {
+  font-family: var(--readable);
+  letter-spacing: 0.02em;
+}
+.colors i {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--prose);
+  forced-color-adjust: none;
+}
+.colors .strong i {
+  background: var(--strong);
+}
+.colors .soft i {
+  background: var(--soft);
+}
+.colors .brown i {
+  background: var(--brown);
+}
+.colors .green i {
+  background: var(--green);
+}
+.colors .plum i {
+  background: var(--plum);
+}
+.colors .custom i {
+  background: conic-gradient(#d33, #db3, #3a4, #38c, #83c, #d33);
+}
+#look-panel [type="color"] {
+  grid-column: span 2;
+  width: 100%;
+  height: 44px;
+  padding: 4px;
+  border: 1px solid var(--control);
+  border-radius: 12px;
+  background: var(--paper);
+  cursor: pointer;
+}
+#look-panel [type="color"]:focus-visible {
+  outline: 2px solid var(--blue);
+}
+#look-panel .row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+#look-status {
+  flex: 1;
+  min-height: 44px;
+  margin: 0;
+  font-size: 14px;
+  line-height: 22px;
+}
 /* Room for one more button on a phone. */
 .tools .bar > a {
   white-space: nowrap;
 }
 @media (max-width: 450px) {
-  .tools .contents + #size {
+  .tools .contents + .look #look {
     justify-content: center;
     width: 44px;
     padding: 0;
@@ -1448,7 +1738,8 @@ html:has(.notice):has(.pick:checked) {
     gap: 5px;
   }
   .tools .contents summary,
-  .tools .contents ~ :is(#size, .theme) {
+  .tools .contents ~ :is(.look, .theme),
+  .tools .contents ~ .look #look {
     width: 38px;
   }
   .tools .contents ~ form button {
@@ -1465,7 +1756,7 @@ html:has(.notice):has(.pick:checked) {
     transform: translateY(-50%);
     font-size: 14px;
   }
-  .tools .contents + #size {
+  .tools .contents + .look {
     margin-left: auto;
   }
   .tools .contents summary,

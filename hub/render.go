@@ -38,8 +38,28 @@ const (
 </svg>`
 	htmlTheme = `<button type="button" class="theme" aria-label="Toggle dark mode" title="Toggle dark mode"><svg class="moon" viewBox="0 0 24 24"><path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z"/></svg><svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M18.7 5.3l-1.4 1.4M6.7 17.3l-1.4 1.4"/></svg></button>`
 	htmlLogo  = `<a class="logo" href="/library"><svg viewBox="0 0 36 36" aria-hidden="true"><path fill="currentColor" stroke="none" d="M2 6q9 0 14 5v21Q11 27 2 27zm32 0q-9 0-15 5v21q6-5 15-5z"/><path class="lines" d="M6 12l6 2m-6 4 6 2m12-6 6-2"/></svg>Tailread</a>`
-	htmlDock  = `<div class="dock">` // notices go in here
-	htmlBar   = `<header><div class="bar">` + htmlLogo + htmlTheme + `</div></header>`
+	// Text appearance in the reader. The values are the ones that ui.js saves and style.css matches.
+	htmlLook = `<div class="look"><button type="button" id="look" aria-label="Text appearance" title="Text appearance" aria-expanded="false" aria-controls="look-panel">Aa</button>
+<div id="look-panel" role="group" aria-label="Text appearance" hidden>
+<div class="sizes" role="group" aria-label="Size"><button type="button" data-step="-1" aria-label="Smaller text">A</button><output></output><button type="button" data-step="1" aria-label="Larger text">A</button></div>
+<fieldset class="fonts"><legend>Font</legend>` +
+		`<label class="serif"><input type="radio" name="font" value="serif">Serif</label>` +
+		`<label class="sans"><input type="radio" name="font" value="sans">Sans</label>` +
+		`<label class="mono"><input type="radio" name="font" value="mono">Monospace</label>` +
+		`<label class="readable"><input type="radio" name="font" value="readable">Easy to read</label></fieldset>
+<fieldset class="colors"><legend>Text color</legend>` +
+		`<label><input type="radio" name="color" value="default"><i></i>Default</label>` +
+		`<label class="strong"><input type="radio" name="color" value="strong"><i></i>Strong</label>` +
+		`<label class="soft"><input type="radio" name="color" value="soft"><i></i>Soft</label>` +
+		`<label class="brown"><input type="radio" name="color" value="brown"><i></i>Brown</label>` +
+		`<label class="green"><input type="radio" name="color" value="green"><i></i>Green</label>` +
+		`<label class="plum"><input type="radio" name="color" value="plum"><i></i>Plum</label>` +
+		`<label class="custom"><input type="radio" name="color" value="custom"><i></i>Custom</label>` +
+		`<input type="color" aria-label="Custom text color" aria-describedby="look-status" hidden></fieldset>
+<div class="row"><p id="look-status" role="status"></p><button type="button" class="reset">Reset</button></div>
+</div></div>`
+	htmlDock = `<div class="dock">` // notices go in here
+	htmlBar  = `<header><div class="bar">` + htmlLogo + htmlTheme + `</div></header>`
 )
 
 var monthNames = [13]string{
@@ -739,7 +759,7 @@ func renderReaderPage(buf *bytes.Buffer, i Item, position int, body *renderedArt
 	} else {
 		buf.WriteString("Inbox")
 	}
-	buf.WriteString("</a>\n<button type=\"button\" id=\"size\" aria-label=\"Change text size\" title=\"Change text size\">Aa</button>\n")
+	buf.WriteString("</a>\n" + htmlLook + "\n")
 	buf.WriteString(htmlTheme)
 	writeFavoriteForm(buf, i, here)
 	writeMoveForm(buf, i, back)
@@ -804,7 +824,7 @@ func countWords(data []byte) int {
 
 // readerFormat is part of every reader ETag. Raise it when the reader's HTML changes, so that
 // browsers do not keep a page from the previous version.
-const readerFormat = "2"
+const readerFormat = "3"
 
 // readerETag builds a strong ETag for a rendered reader page without touching disk.
 func readerETag(i Item, position int, list string) string {
