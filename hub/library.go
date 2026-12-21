@@ -10,7 +10,6 @@ import (
 	"golang.org/x/net/html"
 	"html/template"
 	"net/http"
-	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -24,47 +23,23 @@ import (
 	"github.com/yuin/goldmark/util"
 )
 
-//go:embed library.html reader.html connect.html style.css ui.js hills.svg favicon.svg favicon.ico apple-touch-icon.png
+//go:embed connect.html error.html style.css ui.js hills.svg favicon.svg favicon.ico apple-touch-icon.png
 var web embed.FS
 var pages = template.Must(template.New("").Funcs(template.FuncMap{
-	"highlight": highlight,
-	"percent":   func(n int) int { return (n + 50) / 100 },
-	"title": func(i Item) string {
-		u, err := url.Parse(i.SourceURL)
-		if err != nil || u.Hostname() == "" {
-			return i.Title
-		}
-		site, _, _ := strings.Cut(strings.TrimPrefix(u.Hostname(), "www."), ".")
-		for _, sep := range []string{" - ", " | ", " – ", " — "} {
-			if pos := strings.LastIndex(i.Title, sep); pos > 0 {
-				for _, word := range strings.Fields(i.Title[pos+len(sep):]) {
-					if strings.EqualFold(word, site) {
-						return i.Title[:pos]
-					}
-				}
-			}
-		}
-		return i.Title
+	"head": func(title string) template.HTML {
+		return template.HTML(htmlHeadPrefix + template.HTMLEscapeString(title) + htmlHeadSuffix)
 	},
-	"source": func(i Item) string {
-		if u, err := url.Parse(i.SourceURL); err == nil && u.Hostname() != "" {
-			return strings.TrimPrefix(u.Hostname(), "www.")
-		}
-		if i.SourceAgent != "" {
-			return i.SourceAgent
-		}
-		return "Tailread"
-	},
-	"date": func(s string) string { d, _ := time.Parse(time.RFC3339, s); return d.Format("Jan 2, 2006") },
+	"bar": func() template.HTML { return htmlBar },
 }).ParseFS(web, "*.html"))
 
-func page(w http.ResponseWriter, name string, data any) {
+func page(w http.ResponseWriter, status int, name string, data any) {
 	var buf bytes.Buffer
 	if failed(w, pages.ExecuteTemplate(&buf, name, data)) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+	w.Header().Set("Content-Security-Policy", htmlCSP)
+	w.WriteHeader(status)
 	buf.WriteTo(w)
 }
 
@@ -177,7 +152,7 @@ func (s *Store) library(w http.ResponseWriter, r *http.Request) {
 	serveHTMLBytes(w, r, buf.Bytes(), nil, "")
 }
 
-var markdown = goldmark.New(goldmark.WithExtensions(extension.Table, extension.Strikethrough), goldmark.WithRendererOptions(renderer.WithNodeRenderers(util.Prioritized(scientificTags{}, 100))))
+var markdown = goldmark.New(goldmark.WithExtensions(extension.NewTable(extension.WithTableCellAlignMethod(extension.TableCellAlignAttribute)), extension.Strikethrough), goldmark.WithRendererOptions(renderer.WithNodeRenderers(util.Prioritized(scientificTags{}, 100))))
 
 var htmlStart = regexp.MustCompile(`(?i)^\s*<(?:!doctype|html|body|main|article|div|p|h[1-6])(?:\s|>)`)
 

@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"html/template"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -117,7 +116,7 @@ func TestUpgradeV1ToV2Library(t *testing.T) {
 	}
 }
 
-func TestDirectRenderMatchesTemplateAndEscapesXSS(t *testing.T) {
+func TestDirectRenderEscapesXSS(t *testing.T) {
 	items := []result{
 		{
 			Item: Item{
@@ -180,22 +179,6 @@ func TestDirectRenderMatchesTemplateAndEscapesXSS(t *testing.T) {
 		if !strings.Contains(got, "43% read") {
 			t.Fatalf("missing reading progress: %s", got)
 		}
-		// Compare key rendered structure against template output for safe items.
-		var tmplBuf bytes.Buffer
-		name := "library.html"
-		if tc.partial {
-			name = "results"
-		}
-		if err := pages.ExecuteTemplate(&tmplBuf, name, struct {
-			Status, Query string
-			Items         []result
-			Counts        map[string]int
-		}{tc.status, tc.q, items, map[string]int{"inbox": 3, "archived": 1}}); err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(tmplBuf.String(), "javascript:alert") {
-			t.Fatal("template leaked javascript")
-		}
 		if !strings.Contains(got, `href="#ZgotmplZ"`) {
 			t.Fatalf("expected sanitized javascript link, got: %s", got)
 		}
@@ -207,17 +190,8 @@ func TestDirectRenderMatchesTemplateAndEscapesXSS(t *testing.T) {
 	if !strings.Contains(rBuf.String(), `data-position="4200"`) || !strings.Contains(rBuf.String(), "5 min read") || strings.Contains(rBuf.String(), "<script>") {
 		t.Fatalf("unexpected reader HTML: %s", rBuf.String())
 	}
-	var tmplReader bytes.Buffer
-	if err := pages.ExecuteTemplate(&tmplReader, "reader.html", struct {
-		Position int
-		Item
-		Body    template.HTML
-		Minutes int
-	}{4200, items[0].Item, template.HTML("<p>Safe body</p>"), 5}); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(rBuf.String(), "optics.example.org") || !strings.Contains(tmplReader.String(), "optics.example.org") {
-		t.Fatal("reader source host mismatch")
+	if !strings.Contains(rBuf.String(), "optics.example.org") {
+		t.Fatal("reader source host missing")
 	}
 }
 

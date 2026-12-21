@@ -14,6 +14,6 @@ func identify(w http.ResponseWriter, _ *http.Request) {
 // connect shows the address this request used. Tailscale Serve keeps the original host.
 func connect(scheme string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		page(w, "connect.html", scheme+"://"+r.Host)
+		page(w, 200, "connect.html", scheme+"://"+r.Host)
 	}
 }

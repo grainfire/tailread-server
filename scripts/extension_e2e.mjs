@@ -2,33 +2,13 @@
 // Drives the real extension in a throwaway Chrome profile against a disposable local hub.
 // Usage: node scripts/extension_e2e.mjs   (set CHROME to use another Chrome binary)
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
+import { attach, buildHub, cleanup, passed, root, startChrome, startHub, tmp, until } from "./browser.mjs";
 
-const root = join(import.meta.dirname, "..");
-const tmp = mkdtempSync(join(tmpdir(), "tailread-e2e-"));
-const cleanup = [() => rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })];
 const owner = "owner@example.com";
 const paragraph = (text) => `<p>${`${text} This sentence makes the paragraph long enough to be read as an article. `.repeat(4)}</p>`;
-
-async function until(what, check, ms = 15_000) {
-  const end = Date.now() + ms;
-  for (;;) {
-    let problem;
-    try {
-      const value = await check();
-      if (value) return value;
-    } catch (error) {
-      problem = error; // a page may still be loading
-    }
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`, { cause: problem });
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-}
 
 async function serve(handler) {
   const server = http.createServer(handler);
@@ -38,47 +18,8 @@ async function serve(handler) {
   return { port: server.address().port, stop };
 }
 
-async function startHub(name, ...options) {
-  const child = spawn(join(tmp, "tailread"), ["serve", "-port", "0", "-data", join(tmp, name), ...options], { stdio: ["ignore", "ignore", "pipe"] });
-  cleanup.push(() => child.kill());
-  for await (const line of createInterface({ input: child.stderr })) {
-    const port = line.match(/127\.0\.0\.1:(\d+)/)?.[1];
-    if (port) return { port: Number(port) };
-  }
-  throw new Error("hub did not start");
-}
-
-async function startChrome() {
-  const binary = process.env.CHROME ?? (process.platform === "darwin" ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" : "google-chrome-stable");
-  const child = spawn(binary, [
-    "--headless=new", "--remote-debugging-pipe", "--enable-unsafe-extension-debugging", "--no-first-run",
-    "--no-default-browser-check", "--disable-background-networking",
-    "--use-mock-keychain", `--user-data-dir=${join(tmp, "profile")}`,
-    "about:blank",
-  ], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
-  const exited = new Promise((resolve) => child.once("exit", resolve));
-  cleanup.push(async () => (child.kill(), exited));
-  const waiting = new Map();
-  let id = 0;
-  let buffer = "";
-  child.stdio[4].setEncoding("utf8").on("data", (chunk) => {
-    const parts = (buffer + chunk).split("\0");
-    buffer = parts.pop();
-    for (const message of parts.map((part) => JSON.parse(part))) {
-      const call = waiting.get(message.id);
-      waiting.delete(message.id);
-      if (message.error) call?.reject(new Error(`${call.method}: ${message.error.message}`));
-      else call?.resolve(message.result);
-    }
-  });
-  return (method, params = {}, sessionId) => new Promise((resolve, reject) => {
-    waiting.set(++id, { resolve, reject, method });
-    child.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + "\0");
-  });
-}
-
 try {
-  execFileSync("go", ["build", "-o", join(tmp, "tailread"), "."], { cwd: root });
+  buildHub();
 
   // A made-up news site. Only a signed-in reader gets the story. It also has a page whose
   // paywall hides text that is already in the document.
@@ -142,20 +83,11 @@ try {
   const { id } = await cdp("Extensions.loadUnpacked", { path: copy });
   const extension = `chrome-extension://${id}`;
 
-  async function attach(targetId) {
-    const { sessionId } = await cdp("Target.attachToTarget", { targetId, flatten: true });
-    const evaluate = async (expression) => {
-      const { result, exceptionDetails } = await cdp("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, userGesture: true }, sessionId);
-      if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
-      return result.value;
-    };
-    return { evaluate, targetId, close: () => cdp("Target.closeTarget", { targetId }) };
-  }
   const tabs = async () => (await cdp("Target.getTargets", { filter: [{ type: "tab" }] })).targetInfos.map((t) => t.targetId);
   async function open(url) {
     const existing = await tabs();
     const { targetId } = await cdp("Target.createTarget", { url });
-    const page = await attach(targetId);
+    const page = await attach(cdp, targetId);
     page.tabId = (await tabs()).find((tab) => !existing.includes(tab));
     await until(url, () => page.evaluate(`document.readyState === "complete" && location.href !== "about:blank"`));
     return page;
@@ -176,7 +108,7 @@ try {
     await cdp("Extensions.triggerAction", { id, targetId: page.tabId });
     const target = await until("popup", async () =>
       (await cdp("Target.getTargets", { filter: [{}] })).targetInfos.find((t) => t.url === `${extension}/popup.html`));
-    const popup = await attach(target.targetId);
+    const popup = await attach(cdp, target.targetId);
     await until("popup content", () => popup.evaluate(`!document.getElementById("save").disabled || !document.getElementById("status").hidden`));
     return popup;
   }
@@ -191,7 +123,6 @@ try {
   const items = async () => (await api("/v1/items")).json();
   const body = async (item) => (await api(`/v1/items/${item.id}/body`)).text();
   const through = `http://127.0.0.1:${proxy.port}`;
-  const passed = (name, detail = "") => console.log(`PASS ${name}${detail && `: ${detail}`}`);
 
   let page = await open(`${site}/login`);
   await page.close();

@@ -34,8 +34,9 @@ const (
 <symbol id="note" viewBox="0 0 24 24"><path d="M5 4h14v10l-6 6H5zM13 20v-6h6M8.5 9h7M8.5 12.5h3.5"/></symbol>
 <symbol id="star" viewBox="0 0 24 24"><path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></symbol>
 </svg>`
-	htmlTheme = `<button class="theme" aria-label="Toggle dark mode" title="Toggle dark mode"><svg viewBox="0 0 24 24"><path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z"/></svg></button>`
-	htmlLogo  = `<a class="logo" href="/library"><svg viewBox="0 0 36 36" aria-hidden="true"><path fill="currentColor" stroke="none" d="M2 6q9 0 14 5v21Q11 27 2 27zm32 0q-9 0-15 5v21q6-5 15-5z"/><path stroke="white" d="M6 12l6 2m-6 4 6 2m12-6 6-2"/></svg>Tailread</a>`
+	htmlTheme = `<button type="button" class="theme" aria-label="Toggle dark mode" title="Toggle dark mode"><svg class="moon" viewBox="0 0 24 24"><path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z"/></svg><svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M18.7 5.3l-1.4 1.4M6.7 17.3l-1.4 1.4"/></svg></button>`
+	htmlLogo  = `<a class="logo" href="/library"><svg viewBox="0 0 36 36" aria-hidden="true"><path fill="currentColor" stroke="none" d="M2 6q9 0 14 5v21Q11 27 2 27zm32 0q-9 0-15 5v21q6-5 15-5z"/><path class="lines" d="M6 12l6 2m-6 4 6 2m12-6 6-2"/></svg>Tailread</a>`
+	htmlBar   = `<header><div class="bar">` + htmlLogo + htmlTheme + `</div></header>`
 )
 
 var monthNames = [13]string{
@@ -587,17 +588,24 @@ func renderLibraryResults(buf *bytes.Buffer, v libraryView) {
 	}
 }
 
+// The browser checks tags with this before it submits, so a typing slip keeps the selection.
+// normalizeTag has the final word.
+const (
+	tagPattern = `[\p{L}\p{N}\p{M}\-_.\/+#,\s]*[\p{L}\p{N}\p{M}\-_.\/+][\p{L}\p{N}\p{M}\-_.\/+#,\s]*`
+	tagHelp    = `Enter at least one tag. Use letters, digits and - _ . / + and separate tags with commas.`
+)
+
 func writeBulkForm(buf *bytes.Buffer, v libraryView) {
-	buf.WriteString(`<form id="bulk" class="bulk" method="post" action="/library/bulk" aria-label="Selected items">`)
+	buf.WriteString(`<form id="bulk" class="bulk" method="post" action="/library/bulk" aria-label="Selected items" autocomplete="off">`)
 	writeBack(buf, v.here())
 	buf.WriteString(`<output id="picked">Selected</output>` +
-		`<label><input name="tag" maxlength="200" placeholder="Tags" aria-label="Tags, separated by commas" autocomplete="off"></label>` +
+		`<span class="field"><input id="tag" name="tag" maxlength="200" required pattern="`+tagPattern+`" title="`+tagHelp+`" placeholder="Tags" aria-label="Tags, separated by commas"><span id="tag-problem" class="problem" role="alert"></span></span>` +
 		`<button name="action" value="tag">Add tag</button><button name="action" value="untag">Remove tag</button>` +
-		`<button name="action" value="favorite"><svg><use href="#star"/></svg>Favorite</button><button name="action" value="unfavorite">Unfavorite</button>`)
+		`<button name="action" value="favorite" formnovalidate><svg><use href="#star"/></svg>Favorite</button><button name="action" value="unfavorite" formnovalidate>Unfavorite</button>`)
 	if v.Status == "inbox" {
-		buf.WriteString(`<button name="action" value="archive"><svg><use href="#archive"/></svg>Archive</button>`)
+		buf.WriteString(`<button name="action" value="archive" formnovalidate><svg><use href="#archive"/></svg>Archive</button>`)
 	} else {
-		buf.WriteString(`<button name="action" value="restore"><svg><use href="#restore"/></svg>Restore</button>`)
+		buf.WriteString(`<button name="action" value="restore" formnovalidate><svg><use href="#restore"/></svg>Restore</button>`)
 	}
 	buf.WriteString(`<button type="reset">Clear</button></form>`)
 }
@@ -616,7 +624,7 @@ func renderLibraryView(buf *bytes.Buffer, v libraryView) {
 	buf.WriteString(htmlHeadSuffix)
 	buf.WriteString("\n<header><div class=\"bar\">")
 	buf.WriteString(htmlLogo)
-	buf.WriteString("\n<form role=\"search\">")
+	buf.WriteString("\n<form role=\"search\" action=\"/library\">")
 	if v.Status == "archived" {
 		buf.WriteString(`<input type="hidden" name="view" value="archived">`)
 	}
@@ -632,7 +640,7 @@ func renderLibraryView(buf *bytes.Buffer, v libraryView) {
 	writeEscapedHTML(buf, v.Query)
 	buf.WriteString(`" placeholder="Search"></label></form>`)
 	buf.WriteString(htmlTheme)
-	buf.WriteString("</div></header>\n<main class=\"list\">\n<div id=\"results\">")
+	buf.WriteString("</div></header>\n<main class=\"list\">\n<p id=\"status\" class=\"status\" role=\"status\"></p>\n<div id=\"results\">")
 	renderLibraryResults(buf, v)
 	buf.WriteString("</div>\n")
 	writeBulkForm(buf, v)

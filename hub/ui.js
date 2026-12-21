@@ -20,59 +20,202 @@ document.addEventListener("DOMContentLoaded", () => {
     update();
   };
   const input = document.querySelector("input[type=search]");
-  const bulk = document.querySelector("#bulk");
-  if (bulk) setupBulk(bulk);
-  if (input) searchLibrary(input);
+  const refresh = input && setupBulk(document.querySelector("#bulk"));
+  if (input) searchLibrary(input, refresh);
   else if (document.querySelector("#viewer")) setupReader();
   else setupCopy();
+  protectDrafts();
 });
 
-function searchLibrary(input) {
+// Note editors whose text is not saved yet.
+const drafts = () =>
+  [...document.querySelectorAll(".annotate textarea")].filter(
+    (area) => area.value !== area.defaultValue,
+  );
+let leaving; // the note form being saved
+
+function protectDrafts() {
+  document.addEventListener("submit", (event) => {
+    if (!event.defaultPrevented && event.target.closest(".annotate"))
+      leaving = event.target;
+  });
+  addEventListener("beforeunload", (event) => {
+    if (drafts().some((area) => area.form !== leaving))
+      event.preventDefault();
+    leaving = undefined;
+  });
+}
+
+function searchLibrary(input, refresh) {
   let timer, request;
   const results = document.querySelector("#results");
+  const status = document.querySelector("#status");
+  const target = () => {
+    const url = new URL(location.href);
+    url.hash = "";
+    if (input.value.trim()) url.searchParams.set("q", input.value.trim());
+    else url.searchParams.delete("q");
+    return url;
+  };
+
+  // New results would replace the open editor, so ask first.
+  const prompt = document.createElement("div");
+  prompt.className = "prompt";
+  prompt.setAttribute("role", "alert");
+  prompt.hidden = true;
+  results.before(prompt);
+  const choices = [
+    ["Save and search", saveDrafts],
+    [
+      "Discard and search",
+      () => {
+        for (const area of drafts()) area.value = area.defaultValue;
+        prompt.hidden = true;
+        search();
+        input.focus();
+      },
+    ],
+    [
+      "Keep editing",
+      () => {
+        prompt.hidden = true;
+        input.value = new URL(location.href).searchParams.get("q") ?? "";
+        const [area] = drafts();
+        area.closest("details").open = true;
+        area.focus();
+      },
+    ],
+  ];
+  function ask() {
+    if (!prompt.hidden) return;
+    const text = document.createElement("p");
+    text.textContent = "You have a note that is not saved.";
+    const buttons = choices.map(([label, act]) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = label;
+      button.onclick = act;
+      return button;
+    });
+    buttons[0].className = "primary";
+    prompt.replaceChildren(text, ...buttons);
+    prompt.hidden = false;
+  }
+  async function saveDrafts() {
+    for (const area of drafts()) {
+      const response = await fetch(area.form.action, {
+        method: "POST",
+        body: new URLSearchParams(new FormData(area.form)),
+        redirect: "manual",
+      }).catch(() => undefined);
+      if (response?.type !== "opaqueredirect") {
+        prompt.querySelector("p").textContent =
+          "The note could not be saved. It is still in the editor.";
+        return;
+      }
+      area.defaultValue = area.value;
+    }
+    location.assign(target());
+  }
+
+  async function search() {
+    clearTimeout(timer);
+    request?.abort();
+    request = new AbortController();
+    const url = target();
+    const partial = new URL(url);
+    partial.searchParams.set("partial", "1");
+    try {
+      const response = await fetch(partial, { signal: request.signal });
+      if (!response.ok) throw Error();
+      const html = await response.text();
+      if (drafts().length) return ask(); // typed while the search ran
+      results.innerHTML = html;
+      history.replaceState(null, "", url);
+      status.textContent = "";
+      refresh();
+    } catch (error) {
+      if (error.name !== "AbortError")
+        status.textContent = "Search unavailable. Press Enter to retry.";
+    }
+  }
+
   input.oninput = () => {
     clearTimeout(timer);
     request?.abort();
-    const url = new URL(location.href);
-    if (input.value.trim()) url.searchParams.set("q", input.value.trim());
-    else url.searchParams.delete("q");
+    if (drafts().length) return ask();
     for (const link of results.querySelectorAll("nav a")) {
       const tab = new URL(link.href);
       if (input.value.trim()) tab.searchParams.set("q", input.value.trim());
       else tab.searchParams.delete("q");
       link.href = tab;
     }
-    timer = setTimeout(async () => {
-      request = new AbortController();
-      const partial = new URL(url);
-      partial.searchParams.set("partial", "1");
-      try {
-        const response = await fetch(partial, { signal: request.signal });
-        if (!response.ok) throw Error();
-        results.innerHTML = await response.text();
-        history.replaceState(null, "", url);
-      } catch (error) {
-        if (error.name !== "AbortError")
-          results.textContent = "Search unavailable. Press Enter to retry.";
-      }
-    }, 220);
+    timer = setTimeout(search, 220);
   };
+  input.form.addEventListener("submit", (event) => {
+    if (!drafts().length) return;
+    event.preventDefault();
+    ask();
+    prompt.querySelector("button").focus();
+  });
 }
 
+// Keeps selected items by ID, so a search that hides some of them does not lose them.
+// Only checkboxes on the page are submitted, so hidden items are never changed.
 function setupBulk(form) {
   const picked = form.querySelector("#picked");
+  const status = document.querySelector("#status");
+  const tag = form.elements.tag;
+  const problem = form.querySelector("#tag-problem");
+  const picks = new Set();
   const update = () => {
-    const count = document.querySelectorAll(".pick:checked").length;
-    picked.textContent = count === 1 ? "1 selected" : `${count} selected`;
+    const visible = document.querySelectorAll(".pick:checked").length;
+    const hidden = picks.size - visible;
+    const others = `${hidden} selected ${hidden === 1 ? "item is" : "items are"} hidden by this search.`;
+    picked.textContent =
+      `${visible} selected` + (hidden && visible ? `, ${hidden} hidden` : "");
+    status.textContent = hidden
+      ? visible
+        ? `${others} Actions apply only to the items you can see.`
+        : others
+      : "";
+  };
+  const collect = () => {
+    for (const box of document.querySelectorAll(".pick"))
+      if (box.checked) picks.add(box.value);
+      else picks.delete(box.value);
+    update();
   };
   document.addEventListener("change", (event) => {
-    if (event.target.matches(".pick")) update();
+    if (event.target.matches(".pick")) collect();
   });
-  form.addEventListener("reset", () => setTimeout(update));
+  form.addEventListener("reset", () => {
+    picks.clear();
+    complain("");
+    setTimeout(update);
+  });
   form.addEventListener("submit", () => {
     form.elements.back.value = location.pathname + location.search;
   });
-  update();
+  function complain(text) {
+    problem.textContent = text;
+    tag.toggleAttribute("aria-invalid", !!text);
+    if (text) tag.setAttribute("aria-describedby", "tag-problem");
+    else tag.removeAttribute("aria-describedby");
+  }
+  tag.addEventListener("invalid", (event) => {
+    event.preventDefault();
+    complain(tag.title);
+    tag.focus();
+  });
+  tag.addEventListener("input", () => complain(""));
+  addEventListener("pageshow", collect); // Back can restore checked boxes
+  collect();
+  return () => {
+    for (const box of document.querySelectorAll(".pick"))
+      box.checked = picks.has(box.value);
+    update();
+  };
 }
 
 function setupCopy() {
