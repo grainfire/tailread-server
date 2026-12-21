@@ -6,16 +6,19 @@
     <link rel="stylesheet" href="style.css">
   </head>
   <body class="popup">
+    <h1><svg class="logo" viewBox="0 0 36 36" aria-hidden="true"><path d="M2 6q9 0 14 5v21Q11 27 2 27zm32 0q-9 0-15 5v21q6-5 15-5z"/><path class="lines" d="M6 12l6 2m-6 4 6 2m12-6 6-2"/></svg><span>Save to Tailread</span></h1>
+    <p id="page" class="muted"></p>
     <form id="form">
-      <h1>Save to Tailread</h1>
-      <p id="page" class="muted"></p>
       <label for="note">Note (optional)</label>
-      <input id="note" maxlength="2000" autocomplete="off" autofocus>
-      <button id="save" disabled>Save page</button>
+      <textarea id="note" rows="2" maxlength="2000" autocomplete="off" aria-describedby="keys" autofocus></textarea>
+      <div class="row">
+        <button id="save" disabled>Save page</button>
+        <span id="keys" class="muted">Enter saves.<br>Shift+Enter adds a line.</span>
+      </div>
     </form>
     <p id="status" role="status" hidden></p>
     <p class="links">
-      <a id="open" target="_blank" rel="noreferrer" hidden>Open in Tailread</a>
+      <a id="open" target="_blank" rel="noreferrer" class="link" hidden></a>
       <button id="settings" type="button" class="link">Settings</button>
     </p>
     <script type="module" src="popup.js"></script>

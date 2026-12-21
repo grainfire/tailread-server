@@ -128,6 +128,14 @@ svg {
 .defs {
   display: none;
 }
+:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+/* These receive focus from a link or a script. Their controls show the focus. */
+#bulk:focus-visible {
+  outline-offset: 0;
+}
 a {
   color: inherit;
   text-decoration: none;
@@ -260,10 +268,17 @@ article {
   color: var(--blue);
   font-weight: 600;
 }
+.byline a {
+  padding: 4px 0;
+}
 .byline svg {
   width: 15px;
   height: 15px;
   vertical-align: -2px;
+}
+h2 svg {
+  width: 0.72em;
+  height: 0.72em;
 }
 h2 {
   font-size: 29px;
@@ -306,6 +321,7 @@ button:hover {
   z-index: 1;
 }
 .tools .bar {
+  max-width: 690px;
   height: 68px;
 }
 .tools a {
@@ -346,8 +362,8 @@ progress::-webkit-progress-value {
 .reader h1 {
   font-size: clamp(33px, 5vw, 49px);
   line-height: 1.18;
-  margin: 18px 0 38px;
-  padding-bottom: 32px;
+  margin: 18px 0 24px;
+  padding-bottom: 28px;
   border-bottom: 1px solid var(--line);
 }
 .prose {
@@ -472,8 +488,27 @@ footer button {
   h2 {
     font-size: 24px;
   }
+  .bar,
+  .list,
   .reader {
-    font-size: 19px;
+    width: calc(100% - 32px);
+  }
+  /* About 45 characters a line at the normal size. */
+  .reader {
+    padding-top: 24px;
+    font-size: 17px;
+  }
+  .reader[data-size="large"] {
+    font-size: 20px;
+  }
+  .reader[data-size="small"] {
+    font-size: 15.5px;
+  }
+  .prose {
+    line-height: 1.65;
+  }
+  .prose pre {
+    font-size: 13.5px;
   }
 }
 form[role="search"] {
@@ -584,8 +619,14 @@ mark {
   border-radius: 4px;
 }
 .prose pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  padding: 14px 16px;
+  font-size: 15px;
+  line-height: 1.5;
+  overflow-wrap: normal;
+  tab-size: 4;
+}
+.prose pre code {
+  font-size: inherit;
 }
 .prose .figure {
   display: block;
@@ -605,6 +646,11 @@ mark {
   font-size: 13px;
   color: var(--blue);
   margin-top: 10px;
+}
+/* Dark mode dims figures a little. Hues and contrast inside a photo or chart stay the same. */
+.prose .figure img,
+.canvas img {
+  filter: var(--figure);
 }
 .prose .figure img {
   margin: auto;
@@ -668,6 +714,8 @@ body:has(dialog[open]) {
   margin-left: auto;
 }
 .connect-link {
+  display: inline-block;
+  padding: 10px 0;
   color: var(--blue);
   text-decoration: underline;
   font-size: 14px;
@@ -759,6 +807,8 @@ body:has(dialog[open]) {
   padding: 0 4px;
 }
 .tags a {
+  display: inline-block;
+  padding: 5px 2px;
   color: var(--blue);
   font-size: 14px;
 }
@@ -807,7 +857,7 @@ body:has(dialog[open]) {
   list-style: none;
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 12px;
+  gap: 0 8px;
   margin: 10px 0 0;
   padding: 0;
 }
@@ -871,8 +921,18 @@ article .entry {
   display: flex;
 }
 /* Keep focused controls clear of the bar. */
+html:has(.tools) {
+  scroll-padding-top: 84px;
+}
 html:has(.pick:checked) {
   scroll-padding-bottom: 96px;
+}
+/* The bar is already on screen, so focus inside it must not scroll the list. */
+html:has(.dock :focus) {
+  scroll-padding-bottom: 0 !important;
+}
+.bulk > :is(output, button) {
+  flex: none;
 }
 .bulk output {
   font-weight: 600;
@@ -887,6 +947,7 @@ html:has(.pick:checked) {
 .more summary {
   display: none;
   align-items: center;
+  gap: 4px;
   list-style: none;
   cursor: pointer;
   font: 500 14px system-ui;
@@ -941,7 +1002,7 @@ article .jump {
   overflow: hidden;
   clip-path: inset(50%);
 }
-@media (max-width: 680px) {
+@media (max-width: 900px) {
   .bulk {
     padding: 7px 8px;
   }
@@ -1004,11 +1065,53 @@ article .jump {
   font-style: italic;
   -webkit-line-clamp: 3;
 }
+/* The editor already holds the text. */
+:is(article, .reader):has(.annotate[open]) .note {
+  display: none;
+}
 .reader .note {
-  margin: -14px 0 32px;
+  margin: 0;
+  max-width: none;
   padding: 12px 16px;
-  font-size: 0.8em;
-  line-height: 1.55;
+  font: 16px/1.55 system-ui, sans-serif;
+}
+.reader details.note {
+  display: block;
+}
+.note summary {
+  display: flex;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+}
+.note summary::-webkit-details-marker {
+  display: none;
+}
+.note .preview {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.more-note,
+.less-note {
+  display: inline-block;
+  padding: 4px 0;
+  color: var(--blue);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.note[open] :is(.preview, .more-note),
+.note:not([open]) .less-note {
+  display: none;
+}
+.count {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+.count:empty {
+  display: none;
 }
 .reader .note p {
   margin: 0;
@@ -1031,6 +1134,8 @@ article .jump {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  min-height: 32px;
+  padding: 0 2px;
   cursor: pointer;
   color: var(--muted);
   font-size: 14px;
@@ -1043,14 +1148,11 @@ article .jump {
 .annotate summary svg {
   width: 15px;
   height: 15px;
+  stroke-width: 2;
 }
 .annotate summary:hover,
 .annotate[open] summary {
   color: var(--blue);
-}
-.annotate summary:focus-visible {
-  outline: 2px solid var(--blue);
-  outline-offset: 2px;
 }
 .foot .annotate[open] {
   flex-basis: 100%;
@@ -1062,14 +1164,17 @@ article .jump {
 .annotate textarea {
   display: block;
   width: 100%;
-  min-height: 80px;
+  min-height: 112px;
   padding: 10px 12px;
-  font: 15px/1.5 system-ui, sans-serif;
+  font: 16px/1.5 system-ui, sans-serif;
   color: var(--ink);
   background: var(--paper);
-  border: 1px solid var(--line);
+  border: 1px solid var(--control);
   border-radius: 10px;
   resize: vertical;
+  /* Grows with the text where browsers support it. */
+  field-sizing: content;
+  max-height: 45vh;
 }
 .annotate textarea:focus {
   outline: 2px solid var(--blue);
@@ -1081,7 +1186,7 @@ article .jump {
   margin-top: 8px;
 }
 .annotate .row button {
-  height: 38px;
+  height: 44px;
   padding: 0 14px;
   border: 1px solid var(--line);
   background: var(--surface);
@@ -1095,11 +1200,11 @@ article .jump {
   color: var(--on-blue);
 }
 .reader .annotate {
-  margin: -20px 0 32px;
+  margin: 6px 0 28px;
   font-size: 16px;
 }
-.reader .note + .annotate {
-  margin-top: -22px;
+.reader .annotate form {
+  max-width: none;
 }
 article .annotate form {
   position: static;

@@ -93,7 +93,8 @@ try {
     return page;
   }
   const status = (page) => until("a final status", () => page.evaluate(
-    `(() => { const s = document.getElementById("status"); return s && !s.hidden && s.className !== "working" && { kind: s.className, text: s.textContent } })()`));
+    `(() => { const s = document.getElementById("status"); return s && !s.hidden && s.className !== "working" && { kind: s.className, text: s.textContent,
+      title: document.getElementById("page")?.textContent, link: document.getElementById("open")?.getAttribute("href"), heading: document.querySelector("h1").checkVisibility() } })()`));
 
   async function setHub(address) {
     const page = await open(`${extension}/options.html`);
@@ -159,11 +160,22 @@ try {
   // Signed-in article
   const anonymous = await (await fetch(`http://127.0.0.1:${news.port}/story`)).text();
   assert.ok(anonymous.includes("Subscribe to continue reading") && !anonymous.includes("SUBSCRIBER-ONLY"));
-  result = await save(page, "Read before Friday");
-  assert.equal(result.kind, "saved", result.text);
+  popup = await openPopup(page);
+  const key = async (modifiers) => {
+    for (const type of ["keyDown", "keyUp"]) await popup.send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers, text: type === "keyDown" ? "\r" : undefined });
+  };
+  await popup.evaluate(`document.getElementById("note").focus()`);
+  await popup.send("Input.insertText", { text: "Read before Friday" });
+  await key(8);
+  await popup.send("Input.insertText", { text: "Second line" });
+  await key(0);
+  result = await status(popup);
+  await popup.close();
+  assert.deepEqual([result.kind, result.text, result.title, result.heading], ["saved", "Saved with your note.", "Full story", true]);
   let [item] = await items();
   assert.deepEqual([item.kind, item.title, item.source_url, item.note, item.source_agent],
-    ["article", "Full story", `${site}/story`, "Read before Friday", "chrome-extension"]);
+    ["article", "Full story", `${site}/story`, "Read before Friday\nSecond line", "chrome-extension"]);
+  assert.equal(result.link, `${through}/read/${item.id}`);
   let text = await body(item);
   for (const part of ["Opening part", "SUBSCRIBER-ONLY", "Added by script", `(<${site}/notes?x=1>)`]) assert.ok(text.includes(part), `${part} missing in ${text}`);
   assert.ok(!/Subscribe to|SECRET/.test(text));
@@ -205,7 +217,9 @@ try {
   const walled = await open(`${site}/story`);
   result = await save(walled);
   assert.equal(result.kind, "partial");
-  assert.equal((await items())[0].kind, "link");
+  [item] = await items();
+  assert.equal(item.kind, "link");
+  assert.equal(result.link, `${through}/library#item-${item.id}`);
   passed("signed-out paywall", result.text);
   const empty = await open(`${site}/empty`);
   result = await save(empty);

@@ -13,6 +13,12 @@ $("settings").addEventListener("click", () => chrome.runtime.openOptionsPage());
 
 const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 $("page").textContent = tab?.title ?? "";
+$("note").addEventListener("keydown", (event) => {
+  // Enter that confirms a word in an input method is not a save.
+  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+  event.preventDefault();
+  $("form").requestSubmit($("save"));
+});
 $("form").addEventListener("submit", async (event) => {
   event.preventDefault();
   $("save").disabled = $("note").disabled = true;
@@ -31,13 +37,14 @@ $("form").addEventListener("submit", async (event) => {
     return;
   }
   $("form").hidden = true;
-  if (result.item.kind === "article") {
-    show("saved", `Saved “${result.item.title}”.`);
-    $("open").href = result.link;
-    $("open").hidden = false;
-  } else {
-    show("partial", "Only the link was saved. Tailread did not find a full article on this page.");
-  }
+  const full = result.item.kind === "article";
+  $("page").textContent = result.item.title;
+  if (full) show("saved", result.item.note ? "Saved with your note." : "Saved.");
+  else show("partial", "Only the link was saved. Tailread did not find a full article on this page.");
+  $("open").textContent = full ? "Read in Tailread" : "Open library";
+  $("open").href = result.link;
+  $("open").hidden = false;
+  $("open").focus();
 });
 
 if (await savedHub()) $("save").disabled = false;

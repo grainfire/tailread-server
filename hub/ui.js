@@ -111,6 +111,22 @@ function protectDrafts() {
   });
 }
 
+// Shows the count once a note gets close to the limit.
+document.addEventListener("input", ({ target }) => {
+  if (!target.matches(".annotate textarea")) return;
+  let count = target.nextElementSibling;
+  if (!count.matches(".count")) {
+    count = document.createElement("p");
+    count.className = "count";
+    target.after(count);
+  }
+  const length = target.value.length;
+  count.textContent =
+    length > target.maxLength - 200
+      ? `${length} of ${target.maxLength} characters`
+      : "";
+});
+
 function searchLibrary(input, refresh) {
   let timer, request;
   const results = document.querySelector("#results");
@@ -298,9 +314,9 @@ function setupBulk(form) {
 // The bar is last on the page. These links and keys reach it from any selected item and return.
 function setupBar(form) {
   const more = form.querySelector(".more");
-  const phone = matchMedia("(max-width: 680px)");
-  const fold = () => (more.open = !phone.matches);
-  phone.addEventListener("change", fold);
+  const narrow = matchMedia("(max-width: 900px)"); // as in style.css
+  const fold = () => (more.open = !narrow.matches);
+  narrow.addEventListener("change", fold);
   fold();
   let last;
   document.addEventListener("change", (event) => {
@@ -316,7 +332,7 @@ function setupBar(form) {
   });
   // Menus that cover the list close with Escape or a click elsewhere.
   const menus = () =>
-    [document.querySelector(".all-tags"), phone.matches && more].filter(
+    [document.querySelector(".all-tags"), narrow.matches && more].filter(
       (menu) => menu && menu.open,
     );
   document.addEventListener("keydown", (event) => {

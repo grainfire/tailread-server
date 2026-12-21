@@ -295,7 +295,7 @@ func writeMoveForm(buf *bytes.Buffer, i Item, back string) {
 }
 
 // writeNote shows the owner's note as escaped plain text. The library clamps it
-// to a few lines; the reader shows all of it.
+// to a few lines.
 func writeNote(buf *bytes.Buffer, note string) {
 	if note == "" {
 		return
@@ -303,6 +303,26 @@ func writeNote(buf *bytes.Buffer, note string) {
 	buf.WriteString(`<div class="note"><svg aria-hidden="true"><use href="#note"/></svg><p><span class="sr">Your note: </span>`)
 	writeEscapedHTML(buf, note)
 	buf.WriteString("</p></div>")
+}
+
+// A note longer than this would push the article down the page, so the reader folds it.
+const (
+	shortNoteChars = 320
+	shortNoteLines = 6
+)
+
+// writeReaderNote shows a short note in full and folds a long one behind its first lines.
+func writeReaderNote(buf *bytes.Buffer, note string) {
+	runes := []rune(note)
+	if len(runes) <= shortNoteChars && strings.Count(note, "\n") < shortNoteLines {
+		writeNote(buf, note)
+		return
+	}
+	buf.WriteString(`<details class="note"><summary><svg aria-hidden="true"><use href="#note"/></svg><span><span class="sr">Your note: </span><span class="preview">`)
+	writeEscapedHTML(buf, strings.TrimSpace(string(runes[:min(len(runes), shortNoteChars)])))
+	buf.WriteString(`…</span> <span class="more-note">Show full note</span><span class="less-note">Show less</span></span></summary><p>`)
+	writeEscapedHTML(buf, note)
+	buf.WriteString("</p></details>")
 }
 
 // writeNoteEditor adds a disclosure with a form that sets or clears the note.
@@ -313,11 +333,13 @@ func writeNoteEditor(buf *bytes.Buffer, i Item, back string) {
 	} else {
 		buf.WriteString("Edit note")
 	}
-	buf.WriteString(`</summary><form method="post" action="/library/`)
+	buf.WriteString(`<span class="sr"> for `)
+	writeEscapedHTML(buf, i.Title)
+	buf.WriteString(`</span></summary><form method="post" action="/library/`)
 	writeEscapedHTML(buf, i.ID)
 	buf.WriteString(`/note">`)
 	writeBack(buf, back)
-	buf.WriteString(`<textarea name="note" rows="3" maxlength="2000" placeholder="Why you saved it, or what to remember" aria-label="Note for `)
+	buf.WriteString(`<textarea name="note" rows="4" maxlength="2000" placeholder="Why you saved it, or what to remember" aria-label="Note for `)
 	writeEscapedHTML(buf, i.Title)
 	buf.WriteString(`">`)
 	writeEscapedHTML(buf, i.Note)
@@ -638,7 +660,7 @@ const (
 
 func writeBulkForm(buf *bytes.Buffer, v libraryView) {
 	// Tags come first so that Enter in the tag field adds a tag. The menu is open without
-	// JavaScript. ui.js closes it on phones, and wide screens show its content in the bar.
+	// JavaScript. ui.js closes it on narrow screens, and wide screens show its content in the bar.
 	buf.WriteString(htmlDock + `<form id="bulk" class="bulk" method="post" action="/library/bulk" aria-label="Selected items" autocomplete="off" tabindex="-1">`)
 	writeBack(buf, v.here())
 	buf.WriteString(`<output id="picked">Selected</output>` +
@@ -714,7 +736,7 @@ func renderReaderPage(buf *bytes.Buffer, i Item, position int, bodyHTML string, 
 	} else {
 		buf.WriteString("Inbox")
 	}
-	buf.WriteString("</a>\n<button id=\"size\" aria-label=\"Change text size\" title=\"Change text size\">Aa</button>\n")
+	buf.WriteString("</a>\n<button type=\"button\" id=\"size\" aria-label=\"Change text size\" title=\"Change text size\">Aa</button>\n")
 	buf.WriteString(htmlTheme)
 	writeFavoriteForm(buf, i, here)
 	writeMoveForm(buf, i, back)
@@ -738,7 +760,7 @@ func renderReaderPage(buf *bytes.Buffer, i Item, position int, bodyHTML string, 
 	buf.WriteString("</div>\n<h1>")
 	writeEscapedHTML(buf, title)
 	buf.WriteString("</h1>\n")
-	writeNote(buf, i.Note)
+	writeReaderNote(buf, i.Note)
 	writeNoteEditor(buf, i, here)
 	buf.WriteString("\n<div class=\"prose\">")
 	buf.WriteString(bodyHTML)

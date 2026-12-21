@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestNormalizeNote(t *testing.T) {
@@ -290,5 +291,28 @@ func TestNotesOnUpgradedLibrary(t *testing.T) {
 	s.db.QueryRow("PRAGMA user_version").Scan(&version)
 	if version != 3 {
 		t.Fatal("notes need no schema change", version)
+	}
+}
+
+func TestReaderFoldsLongNotes(t *testing.T) {
+	s := testStore(t)
+	c := client{t, Handler(s, "")}
+	i, _ := s.Put(Item{Kind: "article", Title: "Folded"}, []byte("body"))
+	for _, tc := range []struct {
+		note string
+		fold bool
+	}{
+		{"Short reminder", false},
+		{strings.Repeat("é", shortNoteChars), false},
+		{strings.Repeat("é", shortNoteChars) + "<b>", true},
+		{strings.Repeat("line\n", shortNoteLines) + "end", true},
+	} {
+		if _, err := s.SetNote(t.Context(), i.ID, tc.note); err != nil {
+			t.Fatal(err)
+		}
+		page := string(c.do("GET", "/read/"+i.ID, "", "", 200))
+		if strings.Contains(page, `<details class="note">`) != tc.fold || !strings.Contains(page, strings.ReplaceAll(tc.note, "<b>", "&lt;b&gt;")+"</p>") || !utf8.ValidString(page) || strings.Contains(page, "<b>") {
+			t.Fatalf("%q folded wrongly: %s", tc.note, page)
+		}
 	}
 }

@@ -1,10 +1,13 @@
+/* Colors match hub/style.css. */
 :root {
   color-scheme: light dark;
-  --blue: light-dark(#254eb4, #8fb0ff);
-  --ink: light-dark(#172643, #e6ebf5);
-  --muted: light-dark(#56667b, #a4b0c4);
-  --line: light-dark(#8592a6, #66748c);
-  --paper: light-dark(#fcfdff, #141b29);
+  --blue: light-dark(#254eb4, #a6c4ff);
+  --on-blue: light-dark(white, #121a28);
+  --blue-hover: light-dark(#1d3f96, #c3d7ff);
+  --ink: light-dark(#172643, #e4ebf7);
+  --muted: light-dark(#56667b, #a9b9d2);
+  --control: light-dark(#7f8ca1, #6f7f9b);
+  --paper: light-dark(#fcfdff, #121a28);
   --good: light-dark(#1c6b3e, #7fd6a2);
   --warn: light-dark(#7a4f00, #f0c069);
   --bad: light-dark(#a3211a, #ff9d94);
@@ -31,15 +34,35 @@ body {
   margin: 32px auto;
 }
 h1 {
-  margin: 0 0 8px;
-  font-size: 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  font: bold 20px/1.2 Georgia, serif;
+  letter-spacing: -0.02em;
+}
+.logo {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  fill: var(--blue);
+}
+.logo .lines {
+  fill: none;
+  stroke: var(--on-blue);
+  stroke-width: 1.7;
+  stroke-linecap: round;
 }
 .options form {
   margin-bottom: 16px;
 }
 .options h1 {
   margin-bottom: 24px;
-  font-size: 24px;
+  font-size: 28px;
+}
+.options .logo {
+  width: 34px;
+  height: 34px;
 }
 p {
   margin: 0 0 12px;
@@ -58,25 +81,49 @@ label {
   margin-bottom: 4px;
   font-weight: 600;
 }
-input {
+input,
+textarea {
+  display: block;
   width: 100%;
+  min-height: 44px;
   margin-bottom: 12px;
-  padding: 8px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  padding: 9px 12px;
+  border: 1px solid var(--control);
+  border-radius: 10px;
   background: transparent;
   color: inherit;
   font: inherit;
+  font-size: 15px;
+}
+textarea {
+  field-sizing: content;
+  min-height: 64px;
+  max-height: 180px;
+  resize: none;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.row .muted {
+  font-size: 12px;
+  line-height: 1.35;
 }
 button {
-  padding: 8px 16px;
+  flex: none;
+  min-height: 40px;
+  padding: 0 18px;
   border: 0;
-  border-radius: 6px;
-  background: #254eb4;
-  color: white;
+  border-radius: 24px;
+  background: var(--blue);
+  color: var(--on-blue);
   font: inherit;
   font-weight: 600;
   cursor: pointer;
+}
+button:not(:disabled, .link):hover {
+  background: var(--blue-hover);
 }
 button:disabled {
   opacity: 0.55;
@@ -87,7 +134,8 @@ button:disabled {
   outline-offset: 2px;
 }
 #status {
-  margin-top: 12px;
+  margin: 12px 0 0;
+  font-weight: 600;
 }
 .saved {
   color: var(--good);
@@ -100,12 +148,15 @@ button:disabled {
 }
 .links {
   display: flex;
+  align-items: center;
   gap: 16px;
-  margin: 12px 0 0;
+  margin: 6px 0 -8px;
 }
-a,
 .link {
+  min-height: 32px;
   padding: 0;
+  line-height: 32px;
+  border-radius: 4px;
   background: none;
   color: var(--blue);
   font-weight: 400;

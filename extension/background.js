@@ -14,7 +14,8 @@ async function save({ tabId, note, key }) {
   if (!page) throw new HubError("Tailread could not read this page. Reload it and try again.");
   if (page.unsupported) throw new HubError("Only web pages can be saved. PDFs and other files are not supported yet.");
   const item = await saveItem(hub, { ...page, note, source_agent: "chrome-extension", request_id: key });
-  return { item, link: `${hub}/read/${encodeURIComponent(item.id)}` };
+  const id = encodeURIComponent(item.id);
+  return { item, link: item.kind === "article" ? `${hub}/read/${id}` : `${hub}/library#item-${id}` };
 }
 
 // The badge reports the result if the popup is already closed. Chrome clears it when the tab navigates.

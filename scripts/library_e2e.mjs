@@ -129,7 +129,7 @@ try {
     if (bar.contains(e)) return false;
     return r.bottom > bar.getBoundingClientRect().top || r.top < 0;
   })()`);
-  for (const [width, height, bar] of [[390, 844, 64], [1440, 900, 64]]) {
+  for (const [width, height, bar] of [[390, 844, 64], [820, 1080, 64], [1440, 900, 64]]) {
     await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
     await open("/library");
     await run(`${box("Tidal atlas")}.focus()`);
@@ -141,13 +141,22 @@ try {
     assert.equal(await run(`document.activeElement.getAttribute("id")`), "bulk");
     await press("Tab");
     assert.equal(await run(`document.querySelector("#bulk").contains(document.activeElement)`), true);
-    if (width === 390) {
+    if (width < 900) {
       await press("Enter");
       await press("Tab");
       assert.equal(await run("document.activeElement.id"), "tag");
       await press("Escape");
       assert.equal(await run(`document.activeElement.textContent + document.querySelector(".more").open`), "Morefalse");
     }
+    // Focus moves through the bar without scrolling the list.
+    await run(`${box("Journal 15")}.focus()`);
+    await press("Space");
+    const before = await run("scrollY");
+    await press("Tab");
+    await press("Enter");
+    for (let k = 0; k < 4; k++) await press("Tab");
+    assert.equal(await run("scrollY"), before);
+    await run(`${box("Journal 15")}.click(); ${box("Tidal atlas")}.click(); ${box("Tidal atlas")}.click()`);
     await run(`document.querySelector("#bulk .jump").focus()`);
     await press("Enter");
     assert.equal(await run(`document.activeElement === ${box("Tidal atlas")} && scrollY`), 0);
@@ -228,6 +237,27 @@ try {
   assert.equal(await run("location.hash"), `#item-${id("Journal 15")}`);
   passed("reader returns to the same list");
 
+  // A long note stays folded so the article is on screen, and is hidden while it is edited.
+  await open(`/read/${id("Journal 29")}`);
+  assert.ok(await run(`document.querySelector(".prose").getBoundingClientRect().top < innerHeight - 300`));
+  await run(`document.querySelector(".note summary").click()`);
+  assert.ok(await run(`document.querySelector(".note > p").getBoundingClientRect().height > innerHeight / 3`));
+  await run(`document.querySelector(".annotate summary").click()`);
+  assert.equal(await run(`document.querySelector(".note").checkVisibility()`), false);
+  passed("long note folds in the reader");
+
+  // The system setting is enough for dark mode, and every control shows its focus.
+  const paper = () => run("getComputedStyle(document.body).backgroundColor");
+  await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
+  await open("/library");
+  assert.equal(await paper(), "rgb(18, 26, 40)");
+  assert.equal(await run(`getComputedStyle(document.querySelector(".fav")).backgroundColor`), "rgba(0, 0, 0, 0)");
+  for (let k = 0; k < 25; k++) {
+    await press("Tab");
+    assert.ok(await run(`(() => { const a = document.activeElement; return [a, a.closest("label")].some((e) => e && getComputedStyle(e).outlineStyle !== "none"); })()`), await run("document.activeElement.outerHTML.slice(0, 80)"));
+  }
+  passed("dark buttons are quiet and focus is visible");
+
   // Without JavaScript the same forms, links and menus work.
   await page.send("Emulation.setScriptExecutionDisabled", { value: true });
   const click = async (selector) => {
@@ -240,6 +270,8 @@ try {
   };
   await page.send("Page.navigate", { url: `${base}/library` });
   await until("the plain page", () => run(`document.readyState === "complete" && location.pathname === "/library"`));
+  assert.equal(await paper(), "rgb(18, 26, 40)");
+  assert.equal(await run(`document.querySelector(".theme").checkVisibility()`), false);
   await click(".all-tags summary");
   assert.equal(await run(`document.querySelector(".all-tags .panel").checkVisibility()`), true);
   await click(".all-tags summary");
