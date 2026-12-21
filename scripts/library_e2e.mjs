@@ -383,10 +383,10 @@ try {
   await mouse(720, 500);
   await run(`${link(20)}.click()`);
   await jumped(20);
-  await run(`document.querySelector("#size").click()`);
+  await run(`document.querySelector("[data-step='1']").click()`);
   await frame();
-  assert.ok(Math.abs((await headingTop(20)) - 84) < 900);
-  await run(`document.querySelector("#size").click(); document.querySelector("#size").click()`);
+  near(await headingTop(20), 84, "after a larger size");
+  await run(`document.querySelector("[data-step='-1']").click()`);
   const now = () => run("Math.round(scrollY / (document.documentElement.scrollHeight - innerHeight) * 10000)");
   await until("the saved position", async () => (await progress()) === (await now()));
   const list = "/library?q=tide&tag=x";
@@ -416,7 +416,7 @@ try {
   await press("Escape");
   assert.deepEqual([await run("document.activeElement.tagName"), await isOpen()], ["SUMMARY", false]);
   await press("Tab");
-  assert.deepEqual([await run("document.activeElement.id"), await isOpen()], ["size", false]);
+  assert.deepEqual([await run("document.activeElement.id"), await isOpen()], ["look", false]);
   await press("Tab", 8);
   assert.equal(await isOpen(), true);
   for (let k = 0; k < 3; k++) await press("Tab");
@@ -437,7 +437,7 @@ try {
     await open(read);
     assert.ok(await run(`(() => { const r = document.querySelector(".contents summary").getBoundingClientRect(); return r.width >= (innerWidth < 375 ? 38 : 44) && r.height >= 44 && r.top < 68; })()`));
     assert.equal(await run(`document.documentElement.scrollWidth > innerWidth || [...document.querySelectorAll(".tools .bar > *")].some((e, k, all) => k && e.getBoundingClientRect().left < all[k - 1].getBoundingClientRect().right)`), false, `toolbar at ${width}`);
-    assert.ok(await run(`[document.querySelector(".tools .bar > a"), document.querySelector("#size")].every((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().height < 34; })`), `wrapped toolbar text at ${width}`);
+    assert.ok(await run(`[document.querySelector(".tools .bar > a"), document.querySelector("#look")].every((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().height < 34; })`), `wrapped toolbar text at ${width}`);
     await touch(`document.querySelector(".contents summary")`);
     await until("the list on touch", isOpen);
     assert.ok(await run(`(() => { const p = document.querySelector(".panel").getBoundingClientRect(); return p.left >= 0 && p.right <= innerWidth && p.bottom <= innerHeight; })()`));

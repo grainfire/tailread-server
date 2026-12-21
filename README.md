@@ -190,11 +190,12 @@ python3 scripts/smoke.py
 python3 scripts/test_install_hub.py
 node scripts/library_e2e.mjs
 node scripts/position_e2e.mjs
+node scripts/look_e2e.mjs
 node scripts/extension_e2e.mjs
 scripts/package.sh
 ```
 
-The three Node scripts need Node 22 or newer and Chrome. They use a throwaway Chrome profile and made-up pages. The last command builds the release archives and checksums in `dist/`.
+The four Node scripts need Node 22 or newer and Chrome. They use a throwaway Chrome profile and made-up pages. The last command builds the release archives and checksums in `dist/`.
 
 - [Hub guide](docs/hub.md): local development, installation, upgrades, and removal
 - [Spec](SPEC.md): HTTP API, data model, and sync rules
