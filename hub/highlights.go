@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -589,9 +588,12 @@ func (s *Store) findHighlights(w http.ResponseWriter, r *http.Request) {
 		highlightError(w, err)
 		return
 	}
+	if found == nil {
+		found = []highlightMatch{} // [] in JSON, not null
+	}
 	writeJSON(w, struct {
 		Highlights []highlightMatch `json:"highlights"`
 		Total      int              `json:"total"`
 		Next       string           `json:"next,omitempty"`
-	}{slices.Concat([]highlightMatch{}, found), total, next})
+	}{found, total, next})
 }

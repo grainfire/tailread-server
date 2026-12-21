@@ -540,3 +540,23 @@ func BenchmarkHighlights(b *testing.B) {
 		}
 	})
 }
+
+// Empty lists are [] in the JSON, never null.
+func TestEmptyHighlightListsAreArrays(t *testing.T) {
+	s := testStore(t)
+	c := client{t, Handler(s, "")}
+	const none = `{"highlights":[],"total":0}`
+	want := func(path, want string) {
+		t.Helper()
+		if got := strings.TrimSpace(string(c.do("GET", path, "", "", 200))); got != want {
+			t.Errorf("%s: %s, want %s", path, got, want)
+		}
+	}
+	want("/v1/highlights", none)
+	i := addArticle(t, s, "Pier", "The old pier.")
+	want("/v1/items/"+i.ID+"/highlights", `{"highlights":[]}`)
+	addMark(t, s, i.ID, "old pier", "")
+	for _, query := range []string{"q=nothing", "q=%21%21", "notes=1", "item=none"} {
+		want("/v1/highlights?"+query, none)
+	}
+}
