@@ -118,7 +118,7 @@ func (s *Store) library(w http.ResponseWriter, r *http.Request) {
 		}
 		rows.Close()
 
-		est := 2048 + len(items)*480
+		est := 4096 + len(items)*2200
 		buf := bytes.NewBuffer(make([]byte, 0, est))
 		view.Items, view.Inbox, view.Archived = items, inboxCount, archivedCount
 		renderLibraryView(buf, view)
@@ -156,7 +156,7 @@ func (s *Store) library(w http.ResponseWriter, r *http.Request) {
 	if view.Tags, err = s.TagCounts(r.Context()); failed(w, err) {
 		return
 	}
-	est := 2048 + len(items)*560
+	est := 4096 + len(items)*3000
 	buf := getRenderBuf(est)
 	defer putRenderBuf(buf)
 	view.Items = items
