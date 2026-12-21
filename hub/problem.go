@@ -92,6 +92,8 @@ func (e *errorPageWriter) render(r *http.Request) {
 	back, label := safeBack(r.PostForm.Get("back"), "/library"), "Back to library"
 	if strings.HasPrefix(back, "/read/") {
 		label = "Back to article"
+	} else if strings.HasPrefix(back, "/highlights") {
+		label = "Back to highlights"
 	}
 	page(e.ResponseWriter, e.status, "error.html", struct{ Title, Detail, Back, Label string }{title, detail, back, label})
 }

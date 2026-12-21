@@ -62,14 +62,14 @@ func v2Library(t *testing.T, extra string) string {
 	return dir
 }
 
-func TestUpgradeV2ToV3KeepsLibrary(t *testing.T) {
+func TestUpgradeV2KeepsLibrary(t *testing.T) {
 	dir := v2Library(t, "")
 	s, err := Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var version int
-	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 3 {
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 4 {
 		t.Fatal(version, err)
 	}
 	items, err := s.List()
@@ -91,7 +91,7 @@ func TestUpgradeV2ToV3KeepsLibrary(t *testing.T) {
 	}
 	s.Close()
 
-	// Reopening a version 3 library changes nothing.
+	// Reopening an upgraded library changes nothing.
 	s, err = Open(dir)
 	if err != nil {
 		t.Fatal(err)

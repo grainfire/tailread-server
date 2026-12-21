@@ -23,8 +23,17 @@ func normalizeNote(raw string) (string, error) {
 	if !utf8.ValidString(raw) {
 		return "", inputError("a note must be UTF-8 text")
 	}
+	note := strings.TrimSpace(cleanText(raw))
+	if utf8.RuneCountInString(note) > maxNoteChars {
+		return "", errNoteTooLong
+	}
+	return note, nil
+}
+
+// cleanText turns every line break into \n and drops other control characters.
+func cleanText(raw string) string {
 	raw = strings.ReplaceAll(raw, "\r\n", "\n")
-	note := strings.Map(func(r rune) rune {
+	return strings.Map(func(r rune) rune {
 		switch {
 		case r == '\r', r == '\u2028', r == '\u2029':
 			return '\n'
@@ -35,11 +44,6 @@ func normalizeNote(raw string) (string, error) {
 		}
 		return r
 	}, raw)
-	note = strings.TrimSpace(note)
-	if utf8.RuneCountInString(note) > maxNoteChars {
-		return "", errNoteTooLong
-	}
-	return note, nil
 }
 
 // SetNote replaces an item's note. An empty note clears it. A deleted item is
@@ -88,28 +92,36 @@ func (s *Store) SetNote(ctx context.Context, id, raw string) (Item, error) {
 // patch handles PATCH /v1/items/{id}: {"note":"..."} sets the note, and
 // {"note":""} or {"note":null} clears it.
 func (s *Store) patch(w http.ResponseWriter, r *http.Request) {
-	var body map[string]json.RawMessage
-	if err := decode(http.MaxBytesReader(w, r.Body, 64<<10), &body); err != nil {
-		badInput(w, err)
+	note, ok := decodeNote(w, r)
+	if !ok {
 		return
 	}
-	raw, ok := body["note"]
-	if !ok || len(body) != 1 {
-		fail(w, 400, "expected a note field")
-		return
-	}
-	var note *string
-	if err := json.Unmarshal(raw, &note); err != nil {
-		fail(w, 400, "note must be a string or null")
-		return
-	}
-	if note == nil {
-		note = new(string)
-	}
-	item, err := s.SetNote(r.Context(), r.PathValue("id"), *note)
+	item, err := s.SetNote(r.Context(), r.PathValue("id"), note)
 	if err != nil {
 		labelError(w, err)
 		return
 	}
 	respond(w, item, nil)
+}
+
+func decodeNote(w http.ResponseWriter, r *http.Request) (string, bool) {
+	var body map[string]json.RawMessage
+	if err := decode(http.MaxBytesReader(w, r.Body, 64<<10), &body); err != nil {
+		badInput(w, err)
+		return "", false
+	}
+	raw, ok := body["note"]
+	if !ok || len(body) != 1 {
+		fail(w, 400, "expected a note field")
+		return "", false
+	}
+	var note *string
+	if err := json.Unmarshal(raw, &note); err != nil {
+		fail(w, 400, "note must be a string or null")
+		return "", false
+	}
+	if note == nil {
+		return "", true
+	}
+	return *note, true
 }

@@ -211,6 +211,32 @@ func renderText(data []byte, webArticle bool) (template.HTML, []section, error) 
 	return template.HTML(buf.String()), sections, nil
 }
 
+// rendering returns the article's HTML from the cache, or renders it. keep caches the result.
+func (s *Store) rendering(i Item, keep bool) (*renderedArticle, error) {
+	webArticle := i.SourceURL != ""
+	rk := renderKey{digest: i.BodySHA256, webArticle: webArticle}
+	if body := s.rendered.get(rk); body != nil {
+		return body, nil
+	}
+	path, err := s.blobPath(i.BodySHA256)
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	rendered, sections, err := renderText(data, webArticle)
+	if err != nil {
+		return nil, err
+	}
+	body := &renderedArticle{key: rk, html: string(rendered), sections: sections, minutes: max(1, (countWords(data)+219)/220)}
+	if keep {
+		s.rendered.put(body)
+	}
+	return body, nil
+}
+
 func (s *Store) reader(w http.ResponseWriter, r *http.Request) {
 	i, position, err := s.getWithPosition(r.PathValue("id"))
 	if failed(w, err) {
@@ -233,24 +259,9 @@ func (s *Store) reader(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	webArticle := i.SourceURL != ""
-	rk := renderKey{digest: i.BodySHA256, webArticle: webArticle}
-	body := s.rendered.get(rk)
-	if body == nil {
-		path, err := s.blobPath(i.BodySHA256)
-		if failed(w, err) {
-			return
-		}
-		data, err := os.ReadFile(path)
-		if failed(w, err) {
-			return
-		}
-		rendered, sections, err := renderText(data, webArticle)
-		if failed(w, err) {
-			return
-		}
-		body = &renderedArticle{key: rk, html: string(rendered), sections: sections, minutes: max(1, (countWords(data)+219)/220)}
-		s.rendered.put(body)
+	body, err := s.rendering(i, true)
+	if failed(w, err) {
+		return
 	}
 	buf := getRenderBuf(len(body.html) + 2048 + 160*len(body.sections))
 	defer putRenderBuf(buf)
@@ -301,7 +312,7 @@ func (s *Store) move(w http.ResponseWriter, r *http.Request) {
 		}
 	case actArchive, actRestore, actFavorite, actUnfavorite:
 		// The item leaves this list, so return to its neighbor.
-		if page, own := strings.CutSuffix(back, "#item-"+id); own && action != actFavorite && action != actUnfavorite {
+		if page, own := strings.CutSuffix(back, "#item-"+id); own && strings.HasPrefix(back, "/library") && action != actFavorite && action != actUnfavorite {
 			next, err := s.neighbor(r.Context(), id)
 			if failed(w, err) {
 				return

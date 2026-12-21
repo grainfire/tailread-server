@@ -177,6 +177,13 @@ func Handler(s *Store, login string) http.Handler {
 	mux.HandleFunc("GET /v1/tags", s.tags)
 	mux.HandleFunc("POST /library/bulk", s.libraryBulk)
 	mux.HandleFunc("POST /library/undo", s.undo)
+	mux.HandleFunc("GET /highlights", s.highlightsPage)
+	mux.HandleFunc("GET /v1/highlights", s.findHighlights)
+	mux.HandleFunc("GET /v1/items/{id}/highlights", s.itemHighlights)
+	mux.HandleFunc("POST /v1/items/{id}/highlights", s.addHighlight)
+	mux.HandleFunc("PATCH /v1/highlights/{id}", s.patchHighlight)
+	mux.HandleFunc("DELETE /v1/highlights/{id}", s.deleteHighlight)
+	mux.HandleFunc("POST /v1/highlights/{id}/restore", s.restoreHighlight)
 	protected := withErrorPages(http.NewCrossOriginProtection().Handler(mux))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")

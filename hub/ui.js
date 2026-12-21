@@ -26,6 +26,12 @@ function look() {
   if (custom) root.style.setProperty("--custom", color);
 }
 look();
+
+// Ask for an article's highlights at once, while the page itself is still arriving.
+const reading = location.pathname.match(/^\/read\/([^/]+)$/)?.[1];
+let early = reading && hub("GET", `/v1/items/${reading}/highlights`);
+early?.catch(() => {}); // setupHighlights reports it
+
 document.addEventListener("DOMContentLoaded", () => {
   const toggle = document.querySelector(".theme");
   const update = () =>
@@ -40,7 +46,8 @@ document.addEventListener("DOMContentLoaded", () => {
     update();
   };
   const input = document.querySelector("input[type=search]");
-  const refresh = input && setupBulk(document.querySelector("#bulk"));
+  const bulk = document.querySelector("#bulk");
+  const refresh = bulk ? setupBulk(bulk) : input && setupHighlightList();
   if (input) searchLibrary(input, refresh);
   else if (document.querySelector("#viewer")) setupReader();
   else setupCopy();
@@ -154,6 +161,7 @@ function searchLibrary(input, refresh) {
   const target = () => {
     const url = new URL(location.href);
     url.hash = "";
+    url.searchParams.delete("after");
     if (input.value.trim()) url.searchParams.set("q", input.value.trim());
     else url.searchParams.delete("q");
     return url;
@@ -204,6 +212,11 @@ function searchLibrary(input, refresh) {
   }
   async function saveDrafts() {
     for (const area of drafts()) {
+      if (area.form.dataset.highlight) {
+        if (await saveListed(area.form)) continue;
+        prompt.hidden = true; // the editor says what went wrong
+        return;
+      }
       const response = await fetch(area.form.action, {
         method: "POST",
         body: new URLSearchParams(new FormData(area.form)),
@@ -694,6 +707,17 @@ function setupReader() {
   };
   let moved = update;
   setupLook(keepPassage(reader, () => moved()));
+  // Opening a highlight shows its passage. The reading position changes only once the reader
+  // moves on from there.
+  let visiting = location.hash.startsWith("#highlight-");
+  const settle = () => {
+    if (!visiting) return;
+    visiting = false;
+    history.replaceState(history.state, "", location.pathname + location.search);
+  };
+  for (const type of ["wheel", "touchmove", "keydown", "pointerdown"])
+    addEventListener(type, settle, { passive: true, capture: true });
+  setupHighlights(reader);
   addEventListener("load", () => {
     // This device's place wins if the page was requested before it was saved, or if the hub
     // still has a position that it replaces. Otherwise another device has moved on.
@@ -719,6 +743,7 @@ function setupReader() {
     };
     moved = () => {
       update();
+      if (visiting) return;
       dirty = true;
       clearTimeout(timer);
       timer = setTimeout(flush, 1200);
@@ -774,4 +799,745 @@ function setupFigures() {
       viewer.showModal();
     };
   }
+}
+
+// Sends one request to the hub and returns its answer. An error has a sentence for the reader.
+async function hub(method, path, body) {
+  let response, answer;
+  try {
+    response = await fetch(path, {
+      method,
+      headers: body && { "Content-Type": "application/json" },
+      body: body && JSON.stringify(body),
+      signal: AbortSignal.timeout(15000),
+    });
+    answer = await response.json();
+  } catch {
+    throw Error("The hub could not be reached.");
+  }
+  if (response.ok) return answer;
+  const text = answer.error ?? "The hub refused";
+  throw Object.assign(Error(text[0].toUpperCase() + text.slice(1) + "."), {
+    status: response.status,
+  });
+}
+
+const element = (tag, properties = {}, ...children) => {
+  const { data, ...rest } = properties;
+  const made = Object.assign(document.createElement(tag), rest);
+  Object.assign(made.dataset, data);
+  made.append(...children);
+  return made;
+};
+
+const icon = (name) => {
+  const names = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(names, "svg");
+  const use = document.createElementNS(names, "use");
+  use.setAttribute("href", "#" + name);
+  svg.setAttribute("aria-hidden", "true");
+  svg.append(use);
+  return svg;
+};
+
+const copyText = (text) =>
+  navigator.clipboard.writeText(text).then(
+    () => true,
+    () => false,
+  );
+
+// Shows a message like the ones the hub adds to a page, with an optional button. When the
+// button's work fails, the message says so and the button stays.
+function tell(text, label, act) {
+  document.querySelector(".notice")?.remove();
+  const line = element("p", { textContent: text });
+  line.setAttribute("role", "status");
+  const dismiss = element("button", { type: "button", className: "dismiss" }, icon("x"));
+  dismiss.setAttribute("aria-label", "Dismiss message");
+  const notice = element("div", { className: "notice", tabIndex: -1 }, line);
+  dismiss.onclick = () => notice.remove();
+  if (label) {
+    const button = element("button", { type: "button", textContent: label });
+    let busy = false;
+    button.onclick = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        await act();
+        notice.remove();
+      } catch (error) {
+        line.textContent = `That did not work. ${error.message} Try again.`;
+      }
+      busy = false;
+    };
+    notice.append(button);
+  }
+  notice.append(dismiss);
+  document.querySelector(".dock").prepend(notice);
+  return notice;
+}
+
+// Deletes a highlight. One that is already gone counts as deleted.
+const deleteHighlight = (id) =>
+  hub("DELETE", `/v1/highlights/${id}`).catch((error) => {
+    if (error.status !== 404) throw error;
+  });
+
+// The hub counts an article's text without spaces and control characters, as in highlights.go.
+const blank = /[\s\p{Cc}\ufeff]/gu;
+const solid = (text) => text.replace(blank, "");
+
+// Highlights in the reader. The hub finds each passage, and this paints it over the page, so
+// the article itself is the same with and without highlights.
+function setupHighlights(reader) {
+  const prose = reader.querySelector(".prose");
+  const path = `/v1/items/${reading}/highlights`;
+  let list = []; // saved highlights, oldest first
+  let changes = 0; // counts local changes, so that an older answer cannot undo one
+  let fresh; // the passage of a new note that is not saved yet
+  let nodes = []; // text nodes with the solid text before each one
+
+  const status = element("p", { className: "sr" });
+  status.setAttribute("role", "status");
+  const announce = (text) => (status.textContent = text);
+  const saved = (h) => list.includes(h);
+  const marks = (h) => [...prose.querySelectorAll(`mark.hl[data-ids~="${h.id}"]`)];
+  const opener = (h) => prose.querySelector(`.hl-open[data-id="${h.id}"]`);
+  const lit = (h, on) => marks(h).forEach((mark) => mark.classList.toggle("on", on));
+
+  function paint() {
+    for (const button of prose.querySelectorAll(".hl-open")) button.remove();
+    for (const mark of prose.querySelectorAll("mark.hl"))
+      mark.replaceWith(...mark.childNodes);
+    prose.normalize();
+    nodes = [];
+    let text = "";
+    const walker = document.createTreeWalker(prose, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      nodes.push({ node: walker.currentNode, start: text.length });
+      text += solid(walker.currentNode.data);
+    }
+    const shown = fresh ? [...list, fresh] : list;
+    const placed = shown.filter((h) => {
+      const words = solid(h.text);
+      h.end = h.start + words.length;
+      h.placed = h.start !== undefined && text.slice(h.start, h.end) === words;
+      return h.placed;
+    });
+    const last = new Map(); // the end of each highlight, for its button
+    const plain = new Set(); // highlights with words that are not a link
+    nodes.forEach(({ node, start }, k) => {
+      const end = nodes[k + 1]?.start ?? text.length;
+      const here = placed.filter((h) => h.start < end && h.end > start);
+      // Space between blocks and table cells is not text.
+      if (!here.length || (start === end && node.parentElement.matches("table, thead, tbody, tr, ul, ol, blockquote, .prose")))
+        return;
+      const at = []; // the place of each solid character in the node
+      for (let i = 0; i < node.length; i++) if (solid(node.data[i])) at.push(i);
+      const inside = (value) => value > start && value < end;
+      const cuts = [...new Set([start, ...here.flatMap((h) => [h.start, h.end]).filter(inside), end])].sort((a, b) => a - b);
+      if (start === end) cuts.push(end);
+      for (let c = cuts.length - 2; c >= 0; c--) {
+        const [a, b] = [cuts[c], cuts[c + 1]];
+        const over = here.filter((h) => a === b || (h.start < b && h.end > a));
+        if (!over.length) continue;
+        // Space belongs to a highlight only between its words.
+        const from = a === start && over.some((h) => h.start < a) ? 0 : (at[a - start] ?? 0);
+        const goesOn = a === b || over.some((h) => h.end > b);
+        const to = goesOn ? (at[b - start] ?? node.length) : at[b - start - 1] + 1;
+        if (to < node.length) node.splitText(to);
+        const part = from ? node.splitText(from) : node;
+        const mark = element("mark", { className: "hl", data: { ids: over.map((h) => h.id).join(" ") } });
+        if (over.every((h) => h === fresh)) mark.classList.add("fresh");
+        part.replaceWith(mark);
+        mark.append(part);
+        for (const h of over) {
+          if (h.end === b && a !== b) last.set(h, mark);
+          if (!mark.closest("a")) plain.add(h);
+        }
+      }
+    });
+    // Every highlight ends with a button for the keyboard and screen readers. It is visible when
+    // there is a note, or when a click on the words would follow a link.
+    for (const [h, mark] of last) {
+      if (h === fresh) continue;
+      const words = h.text.replace(/\s+/g, " ");
+      const button = element("button", { type: "button", className: "hl-open", data: { id: h.id } }, icon("note"));
+      button.classList.toggle("bare", !h.note);
+      button.classList.toggle("quiet", !h.note && plain.has(h));
+      button.setAttribute("aria-label", `Highlight${h.note ? " with a note" : ""}: ${words.length > 80 ? words.slice(0, 80) + "…" : words}`);
+      button.setAttribute("aria-haspopup", "dialog");
+      button.onfocus = () => lit(h, true);
+      button.onblur = () => lit(h, card.for === h);
+      button.onclick = () => open(h);
+      (mark.closest("a") ?? mark).after(button);
+    }
+    if (card.for) lit(card.for, true);
+  }
+
+  // Puts a box under a passage, or above it, inside the column and the window.
+  function put(box, rects, above) {
+    const frame = reader.getBoundingClientRect();
+    const top = Math.min(...rects.map((r) => r.top));
+    const under = rects.at(-1);
+    const { offsetWidth: width, offsetHeight: height } = box;
+    const ceiling = document.querySelector(".tools").getBoundingClientRect().bottom + 8;
+    let y = under.bottom + 8;
+    if (above) {
+      if (top - height - 8 >= ceiling) y = top - height - 8;
+      y = Math.max(ceiling, Math.min(y, innerHeight - height - 8));
+    }
+    const x = Math.min(under.right - width / 2, frame.right - width);
+    box.style.left = Math.max(frame.left, x) + scrollX + "px";
+    box.style.top = y + scrollY + "px";
+  }
+
+  // Saves a new highlight. Its ID stays the same for every attempt, so the hub keeps one.
+  async function create(h, note) {
+    const { id, text, prefix, suffix, start } = h;
+    h.tried = true;
+    let answer = await hub("POST", path, { id, text, prefix, suffix, position: start, note });
+    // An earlier attempt may have arrived after all, with older words in the note.
+    if ((answer.note ?? "") !== note.trim())
+      answer = await hub("PATCH", `/v1/highlights/${id}`, { note });
+    changes++;
+    list.push(answer);
+    return answer;
+  }
+
+  // Notes that could not be saved stay on this device, in case the page goes away too.
+  const shelf = "unsaved:" + location.pathname;
+  const unsaved = () => JSON.parse(localStorage.getItem(shelf)) ?? {};
+  function shelve(h, note) {
+    const all = unsaved();
+    if (note === undefined) delete all[h.id];
+    else {
+      const { id, text, prefix, suffix, start } = h;
+      all[id] = { id, text, prefix, suffix, start, note };
+    }
+    if (Object.keys(all).length) localStorage.setItem(shelf, JSON.stringify(all));
+    else localStorage.removeItem(shelf);
+  }
+
+  // The card with a highlight's note.
+  const card = element("section", { className: "hl-card", tabIndex: -1, hidden: true });
+  card.setAttribute("role", "dialog");
+  card.setAttribute("aria-label", "Highlight");
+  const area = () => card.querySelector("textarea");
+  const dirty = () => area() && area().value !== area().defaultValue;
+  const placeCard = () => {
+    const rects = card.for ? marks(card.for).flatMap((mark) => [...mark.getClientRects()]) : [];
+    if (rects.length) put(card, rects);
+  };
+  const action = (label, act, name = label) => {
+    const button = element("button", { type: "button", textContent: label, onclick: act });
+    if (name !== label) button.setAttribute("aria-label", name);
+    return button;
+  };
+  const trouble = () => {
+    const line = element("p", { className: "trouble" });
+    line.setAttribute("role", "alert");
+    return line;
+  };
+
+  function fill(h, ...content) {
+    if (card.for && card.for !== h) lit(card.for, false);
+    card.for = h;
+    card.replaceChildren(...content);
+    card.hidden = false;
+    hideBar();
+    lit(h, true);
+    opener(h)?.setAttribute("aria-expanded", "true");
+    placeCard();
+  }
+  // Closes the card. Unsaved words keep it open, so that nothing typed is lost by accident.
+  function close(focus) {
+    const h = card.for;
+    if (!h) return true;
+    if (dirty()) {
+      card.querySelector(".trouble").textContent = "This note is not saved. Save it, or select Cancel to discard it.";
+      if (focus) area().focus();
+      return false;
+    }
+    lit(h, false);
+    card.for = undefined;
+    card.hidden = true;
+    card.replaceChildren();
+    if (h === fresh) {
+      fresh = undefined;
+      paint();
+      if (focus) reselect(h);
+      return true;
+    }
+    opener(h)?.removeAttribute("aria-expanded");
+    if (focus) opener(h)?.focus({ preventScroll: true });
+    return true;
+  }
+
+  function open(h) {
+    if (card.for === h && !area()) return close(true);
+    if (!close()) return area().focus();
+    view(h);
+    card.focus({ preventScroll: true });
+  }
+  function view(h) {
+    const problem = trouble();
+    const note = element("p", { className: h.note ? "words" : "words none", textContent: h.note || "No note." });
+    const copied = element("span", { className: "copied" });
+    copied.setAttribute("role", "status");
+    fill(
+      h,
+      note,
+      element(
+        "div",
+        { className: "row" },
+        action(h.note ? "Edit" : "Add note", () => edit(h), h.note ? "Edit note" : "Add note"),
+        action("Copy", async () => {
+          copied.textContent = (await copyText(h.text)) ? "Copied." : "Could not copy.";
+        }, "Copy highlighted text"),
+        action("Delete", () => remove(h, problem), "Delete highlight"),
+        action("Close", () => close(true)),
+        copied,
+      ),
+      problem,
+    );
+  }
+
+  // The note editor, for a highlight or for a fresh passage. Nothing is saved before Save note.
+  function edit(h, draft) {
+    const input = element("textarea", { maxLength: 2000, rows: 3, defaultValue: h.note ?? "", placeholder: "Your note on this passage" });
+    input.setAttribute("aria-label", "Note on this highlight");
+    if (draft !== undefined) input.value = draft;
+    const problem = trouble();
+    const save = element("button", { textContent: "Save note" });
+    const form = element(
+      "form",
+      { className: "annotate" },
+      input,
+      problem,
+      element("div", { className: "row" }, save, action("Cancel", () => {
+        if (input.readOnly) return;
+        input.value = input.defaultValue;
+        shelve(h);
+        // A failed attempt may have reached the hub without its answer reaching us.
+        if (h.tried && !saved(h)) deleteHighlight(h.id).catch(() => {});
+        close(true);
+      })),
+    );
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      if (input.readOnly) return;
+      const note = input.value;
+      input.readOnly = true;
+      problem.textContent = "";
+      save.textContent = "Saving…";
+      try {
+        let answer;
+        if (saved(h)) {
+          answer = await hub("PATCH", `/v1/highlights/${h.id}`, { note });
+          changes++;
+          list[list.indexOf(h)] = answer;
+        } else answer = await create(h, note);
+        shelve(h);
+        fresh = undefined;
+        card.for = undefined;
+        paint();
+        view(answer);
+        card.focus({ preventScroll: true });
+        announce(answer.note ? "Note saved." : "Highlight saved without a note.");
+      } catch (error) {
+        shelve(h, note);
+        problem.textContent = `Not saved. ${error.message} Your note is still here, so you can try again.`;
+        input.readOnly = false;
+        save.textContent = "Save note";
+      }
+    };
+    fill(h, form);
+    input.focus({ preventScroll: true });
+    card.scrollIntoView({ block: "nearest" });
+  }
+
+  async function remove(h, problem) {
+    problem.textContent = "";
+    try {
+      await deleteHighlight(h.id);
+    } catch (error) {
+      problem.textContent = `Not deleted. ${error.message}`;
+      return;
+    }
+    changes++;
+    list = list.filter((other) => other !== h);
+    if (card.for === h) close();
+    paint();
+    tell("Highlight deleted.", "Undo", async () => {
+      const back = await hub("POST", `/v1/highlights/${h.id}/restore`);
+      changes++;
+      list = [...list.filter((other) => other.id !== back.id), back];
+      paint();
+      opener(back)?.focus({ preventScroll: true });
+      announce("The highlight is back.");
+    }).focus({ preventScroll: true });
+  }
+
+  // The bar for selected text.
+  let chosen; // the selected passage
+  let origin; // what had the focus before the bar
+  let sending = false;
+  let held = false; // a finger or button is down on the bar
+  let down = false; // the mouse button is down, so the selection is still growing
+  let touch = matchMedia("(pointer: coarse)").matches;
+  let timer;
+  const message = element("p");
+  message.setAttribute("role", "status");
+  const bar = element(
+    "div",
+    { className: "hl-bar", hidden: true },
+    action("Highlight", async () => {
+      if (sending) return;
+      const h = chosen;
+      const byKey = bar.contains(document.activeElement);
+      const same = list.find((other) => other.placed && other.start === h.start && other.end === h.end);
+      if (same) return reopen(same);
+      if (!short(h)) return;
+      sending = true;
+      message.textContent = "Saving…";
+      try {
+        const answer = await create(h, "");
+        drop();
+        paint();
+        announce("Highlighted.");
+        if (byKey) opener(answer)?.focus({ preventScroll: true });
+      } catch (error) {
+        message.textContent = `Not saved. ${error.message} Try again.`;
+      }
+      sending = false;
+    }),
+    action("Add note", () => {
+      if (sending) return;
+      const h = chosen;
+      const same = list.find((other) => other.placed && other.start === h.start && other.end === h.end);
+      if (!close()) return area().focus();
+      if (same) return reopen(same, true);
+      if (!short(h)) return;
+      drop();
+      fresh = h;
+      paint();
+      edit(h);
+    }),
+    action("Copy", async () => {
+      message.textContent = (await copyText(chosen.text)) ? "Copied." : "Could not copy. The text is still selected.";
+    }, "Copy selected text"),
+    message,
+  );
+  bar.setAttribute("role", "group");
+  bar.setAttribute("aria-label", "Selected text");
+  const short = (h) => {
+    if (h.text.length <= 10000) return true;
+    message.textContent = "This is too long to highlight. Select at most 10,000 characters.";
+    return false;
+  };
+  const reopen = (h, editing) => {
+    drop();
+    if (!close()) return area().focus();
+    if (editing) return edit(h);
+    view(h);
+    card.focus({ preventScroll: true });
+  };
+  const hideBar = () => {
+    bar.hidden = true;
+    chosen = origin = undefined;
+  };
+  const drop = () => {
+    getSelection().removeAllRanges();
+    hideBar();
+  };
+
+  // The selected part of the article.
+  function passage() {
+    const selection = getSelection();
+    if (selection.isCollapsed || !selection.rangeCount) return;
+    const range = selection.getRangeAt(0).cloneRange();
+    const starts = prose.contains(range.startContainer);
+    const ends = prose.contains(range.endContainer);
+    if (!starts && !ends) return;
+    if (!starts) range.setStart(prose, 0);
+    if (!ends) range.setEnd(prose, prose.childNodes.length);
+    const words = solid(range.toString());
+    if (!words) return;
+    const before = document.createRange();
+    before.selectNodeContents(prose);
+    before.setEnd(range.startContainer, range.startOffset);
+    const after = document.createRange();
+    after.selectNodeContents(prose);
+    after.setStart(range.endContainer, range.endOffset);
+    // The browser's own text keeps paragraphs and table cells apart.
+    const shown = starts && ends ? selection.toString() : "";
+    const start = solid(before.toString()).length;
+    return {
+      range,
+      start,
+      end: start + words.length,
+      text: (solid(shown) === words ? shown : range.toString()).trim(),
+      prefix: before.toString().slice(-64).toWellFormed?.() ?? before.toString().slice(-64),
+      suffix: after.toString().slice(0, 64).toWellFormed?.() ?? after.toString().slice(0, 64),
+    };
+  }
+
+  function check() {
+    if (held || sending || (down && !touch)) return;
+    const next = passage();
+    if (!next) {
+      if (!bar.contains(document.activeElement)) hideBar();
+      return;
+    }
+    if (chosen && next.start === chosen.start && next.end === chosen.end) return;
+    if (card.for && !dirty() && !area()) close();
+    chosen = { ...next, id: crypto.randomUUID() };
+    message.textContent = "";
+    bar.classList.toggle("touch", touch);
+    bar.hidden = false;
+    placeBar();
+  }
+  const placeBar = () => {
+    if (touch) bar.removeAttribute("style");
+    else put(bar, [...chosen.range.getClientRects()].filter((r) => r.width), true);
+  };
+  const soon = () => {
+    clearTimeout(timer);
+    timer = setTimeout(check, 150);
+  };
+  // Selects a passage again, after its editor was cancelled.
+  function reselect(h) {
+    if (touch) return;
+    const spot = (offset, atEnd) => {
+      const { node, start } = nodes.findLast((n) => (atEnd ? n.start < offset : n.start <= offset) && solid(n.node.data));
+      let left = offset - start;
+      let i = 0;
+      for (; i < node.length; i++) {
+        if (!solid(node.data[i])) continue;
+        if (left-- === (atEnd ? 1 : 0)) break;
+      }
+      return [node, atEnd ? i + 1 : i];
+    };
+    getSelection().setBaseAndExtent(...spot(h.start), ...spot(h.end, true));
+    check();
+    origin = document.body;
+    bar.querySelectorAll("button")[1].focus({ preventScroll: true });
+  }
+
+  document.addEventListener("selectionchange", soon);
+  document.addEventListener("pointerdown", (event) => {
+    touch = event.pointerType === "touch";
+    held = bar.contains(event.target);
+    down = !held;
+    if (!card.contains(event.target) && !held && !event.target.closest(".notice")) {
+      if (area() && !dirty() && !area().readOnly) close();
+      else if (!area()) close();
+    }
+  }, true);
+  for (const type of ["pointerup", "pointercancel"])
+    document.addEventListener(type, () => {
+      held = down = false;
+      soon();
+    }, true);
+  // Pressing the bar must not move the focus or drop the selection.
+  bar.addEventListener("mousedown", (event) => event.preventDefault());
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Tab" && !event.shiftKey && !bar.hidden && !bar.contains(document.activeElement) && !card.contains(document.activeElement)) {
+      event.preventDefault();
+      origin = document.activeElement;
+      bar.querySelector("button").focus({ preventScroll: true });
+    }
+    if (event.key !== "Escape") return;
+    if (!bar.hidden) {
+      const from = origin;
+      const inside = bar.contains(document.activeElement);
+      drop();
+      if (inside) document.activeElement.blur();
+      from?.focus?.({ preventScroll: true });
+    } else if (card.for && !area()?.readOnly) close(true);
+  });
+  card.addEventListener("focusout", ({ relatedTarget }) => {
+    if (relatedTarget && !card.contains(relatedTarget) && !area()) close();
+  });
+  prose.addEventListener("click", (event) => {
+    const mark = event.target.closest("mark.hl");
+    if (!mark || event.target.closest("a") || event.detail > 1 || !getSelection().isCollapsed) return;
+    const [h] = list
+      .filter((other) => mark.dataset.ids.split(" ").includes(other.id))
+      .sort((a, b) => a.end - a.start - (b.end - b.start));
+    if (h) open(h);
+  });
+  new ResizeObserver(placeCard).observe(prose);
+  addEventListener("resize", () => {
+    placeCard();
+    if (chosen) placeBar();
+  });
+  reader.append(bar, card, status);
+
+  const show = (h) => {
+    marks(h)[0].scrollIntoView({ block: "center" });
+    opener(h)?.focus({ preventScroll: true });
+  };
+  async function load() {
+    const at = changes;
+    const answer = await (early ?? hub("GET", path)).finally(() => (early = undefined));
+    if (at !== changes) return;
+    list = answer.highlights;
+    paint();
+  }
+  async function begin() {
+    await load();
+    const target = location.hash.match(/^#highlight-(.+)$/)?.[1];
+    const [left] = Object.values(unsaved());
+    const lost = list.filter((h) => !h.placed).length;
+    if (target) {
+      const h = list.find((other) => other.id === target);
+      if (!h) tell("This highlight was deleted.");
+      else if (!h.placed) tell("This passage can no longer be found in the article. The highlight is still on the Highlights page.");
+      else {
+        show(h);
+        // Pictures above it may still be loading.
+        if (document.readyState !== "complete")
+          addEventListener("load", () => location.hash === "#highlight-" + target && show(h));
+      }
+    } else if (left) {
+      tell("A note on this article was not saved.", "Open it", async () => {
+        const known = list.find((other) => other.id === left.id);
+        if (known) edit(known, left.note);
+        else {
+          fresh = left;
+          left.tried = true;
+          const { note } = left;
+          delete left.note;
+          paint();
+          edit(left, note);
+        }
+      });
+    } else if (lost && !document.querySelector(".notice"))
+      tell(`${lost === 1 ? "1 highlight" : lost + " highlights"} can no longer be found in this article. Highlights still has ${lost === 1 ? "it" : "them"}.`);
+  }
+  const start = () =>
+    begin().catch(() => tell("Highlights could not be loaded.", "Try again", begin));
+  start();
+  // Another device may have changed them while this page was in the background.
+  const refresh = () => {
+    if (document.hidden || early || card.for || fresh || sending || !getSelection().isCollapsed) return;
+    const at = changes;
+    hub("GET", path).then(({ highlights }) => {
+      if (at !== changes || card.for || fresh || !getSelection().isCollapsed) return;
+      const plain = ({ id, note }) => id + (note ?? "");
+      if (highlights.map(plain).join() === list.map(plain).join()) return;
+      list = highlights;
+      paint();
+    }, () => {});
+  };
+  document.addEventListener("visibilitychange", refresh);
+  addEventListener("pageshow", (event) => event.persisted && refresh());
+}
+
+// Saves the note in a form on the Highlights page, and says there when that fails.
+async function saveListed(form) {
+  const area = form.querySelector("textarea");
+  const problem = form.querySelector(".trouble");
+  if (area.readOnly) return false;
+  area.readOnly = true;
+  problem.textContent = "";
+  try {
+    const { note = "" } = await hub("PATCH", `/v1/highlights/${form.dataset.highlight}`, { note: area.value });
+    const item = form.closest(".quote");
+    area.value = area.defaultValue = note;
+    item.querySelector(".remark").hidden = !note;
+    item.querySelector(".remark span").textContent = note;
+    item.querySelector(".annotate summary span").textContent = note ? "Edit note" : "Add note";
+    return true;
+  } catch (error) {
+    form.closest("details").open = true;
+    problem.textContent = `Not saved. ${error.message} Your note is still here, so you can try again.`;
+    return false;
+  } finally {
+    area.readOnly = false;
+  }
+}
+
+// The Highlights page. Returns a function for new search results.
+function setupHighlightList() {
+  const results = document.querySelector("#results");
+  const status = document.querySelector("#status");
+  const days = () => {
+    const today = new Date().toDateString();
+    const yesterday = new Date(new Date().setDate(new Date().getDate() - 1)).toDateString();
+    for (const time of results.querySelectorAll(".quote time")) {
+      const day = new Date(time.dateTime).toDateString();
+      if (day === today) time.textContent = "Today";
+      else if (day === yesterday) time.textContent = "Yesterday";
+    }
+  };
+  const recount = (item, change) => {
+    const group = item.closest(".source");
+    const total = group.querySelector(".total");
+    const count = (total.dataset.count = Number(total.dataset.count) + change);
+    total.textContent = count === 1 ? "1 highlight" : count + " highlights";
+    group.hidden = !group.querySelector(".quote:not([hidden])");
+  };
+  const reload = async () => {
+    const url = new URL(location.href);
+    url.searchParams.set("partial", "1");
+    const response = await fetch(url).catch(() => undefined);
+    if (!response?.ok) return;
+    results.innerHTML = await response.text();
+    days();
+  };
+  const finish = (item, focus) => {
+    const editor = item.querySelector(".annotate");
+    editor.open = false;
+    if (focus) editor.querySelector("summary").focus();
+  };
+  results.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (await saveListed(event.target)) {
+      finish(event.target.closest(".quote"), true);
+      status.textContent = "Note saved.";
+    }
+  });
+  results.addEventListener("keydown", (event) => {
+    const area = event.target.closest(".annotate textarea");
+    if (event.key !== "Escape" || !area) return;
+    if (area.value === area.defaultValue) finish(area.closest(".quote"), true);
+    else area.form.querySelector(".trouble").textContent = "This note is not saved. Save it, or select Cancel to discard it.";
+  });
+  results.addEventListener("click", async (event) => {
+    const act = event.target.closest("[data-act]")?.dataset.act;
+    const item = event.target.closest(".quote");
+    if (act === "cancel") {
+      const area = item.querySelector("textarea");
+      if (area.readOnly) return;
+      area.value = area.defaultValue;
+      item.querySelector(".trouble").textContent = "";
+      finish(item, true);
+    }
+    if (act === "copy")
+      status.textContent = (await copyText(item.querySelector(".passage").textContent)) ? "Copied to clipboard." : "Could not copy.";
+    if (act !== "delete") return;
+    const id = item.dataset.highlight;
+    try {
+      await deleteHighlight(id);
+    } catch (error) {
+      tell(`Not deleted. ${error.message}`).focus({ preventScroll: true });
+      return;
+    }
+    item.hidden = true;
+    recount(item, -1);
+    tell("Highlight deleted.", "Undo", async () => {
+      await hub("POST", `/v1/highlights/${id}/restore`);
+      if (item.isConnected) {
+        item.hidden = false;
+        recount(item, 1);
+      } else await reload();
+      results.querySelector(`#highlight-${id} [data-act=delete]`)?.focus();
+    }).focus({ preventScroll: true });
+    if (!results.querySelector(".quote:not([hidden])") && !drafts().length) await reload();
+  });
+  days();
+  return days;
 }

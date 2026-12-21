@@ -573,7 +573,9 @@ func renderLibraryResults(buf *bytes.Buffer, v libraryView) {
 		buf.Write(strconv.AppendInt(numBuf[:0], int64(v.Archived), 10))
 		buf.WriteString("</small>")
 	}
-	buf.WriteString("</a></nav>\n")
+	buf.WriteString("</a>\n<a href=\"")
+	writeEscapedHTML(buf, highlightsLink(q, false, ""))
+	buf.WriteString("\">Highlights</a></nav>\n")
 	writeFilters(buf, v)
 
 	if len(items) == 0 {
@@ -704,6 +706,12 @@ func renderLibraryPage(buf *bytes.Buffer, status, q string, items []result, inbo
 	renderLibraryView(buf, libraryView{Status: status, Query: q, Items: items, Inbox: inboxCount, Archived: archivedCount, Partial: partial})
 }
 
+func writeSearchField(buf *bytes.Buffer, label, query string) {
+	buf.WriteString(`<label><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input aria-label="` + label + `" type="search" name="q" maxlength="240" value="`)
+	writeEscapedHTML(buf, query)
+	buf.WriteString(`" placeholder="Search"></label></form>`)
+}
+
 func renderLibraryView(buf *bytes.Buffer, v libraryView) {
 	if v.Partial {
 		renderLibraryResults(buf, v)
@@ -726,9 +734,7 @@ func renderLibraryView(buf *bytes.Buffer, v libraryView) {
 	if v.Filter.Favorite {
 		buf.WriteString(`<input type="hidden" name="favorite" value="1">`)
 	}
-	buf.WriteString(`<label><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input aria-label="Search this list" type="search" name="q" maxlength="240" value="`)
-	writeEscapedHTML(buf, v.Query)
-	buf.WriteString(`" placeholder="Search"></label></form>`)
+	writeSearchField(buf, "Search this list", v.Query)
 	buf.WriteString(htmlTheme)
 	buf.WriteString("</div></header>\n<main class=\"list\">\n<p id=\"status\" class=\"status\" role=\"status\"></p>\n<div id=\"results\">")
 	renderLibraryResults(buf, v)
@@ -754,7 +760,9 @@ func renderReaderPage(buf *bytes.Buffer, i Item, position int, body *renderedArt
 	back := list + "#item-" + i.ID
 	writeEscapedHTML(buf, back)
 	buf.WriteString(`"><svg viewBox="0 0 24 24"><path d="M21 12H3m8-8-8 8 8 8"/></svg>`)
-	if u, _ := url.Parse(list); u.Query().Get("view") == "archived" {
+	if u, _ := url.Parse(list); u.Path == "/highlights" {
+		buf.WriteString("Highlights")
+	} else if u.Query().Get("view") == "archived" {
 		buf.WriteString("Archive")
 	} else {
 		buf.WriteString("Inbox")

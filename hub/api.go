@@ -261,7 +261,7 @@ func (s *Store) search(w http.ResponseWriter, r *http.Request) {
 	}{items, total})
 }
 
-// safeBack keeps redirects and links on the library or a reader page. It rebuilds the address
+// safeBack keeps redirects and links on the library, the highlights or a reader page. It rebuilds the address
 // from its parts, so nothing else in raw survives.
 func safeBack(raw, fallback string) string {
 	u, err := url.Parse(raw)
@@ -273,12 +273,12 @@ func safeBack(raw, fallback string) string {
 	if reader && id != "" && !strings.ContainsAny(id, "/\\") {
 		return readerLink(id, safeList(q.Get("back")))
 	}
-	if u.Path != "/library" {
+	if u.Path != "/library" && u.Path != "/highlights" {
 		return fallback
 	}
 	q.Del("notice")
 	q.Del("partial")
-	back := "/library"
+	back := u.Path
 	if len(q) > 0 {
 		back += "?" + q.Encode()
 	}
@@ -292,9 +292,9 @@ func notItemID(r rune) bool {
 	return r != '-' && (r < '0' || r > '9') && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z')
 }
 
-// safeList returns a library address without its position, or "" when raw is anything else.
+// safeList returns a library or highlights address without its position, or "" when raw is anything else.
 func safeList(raw string) string {
-	if !strings.HasPrefix(raw, "/library") {
+	if !strings.HasPrefix(raw, "/library") && !strings.HasPrefix(raw, "/highlights") {
 		return ""
 	}
 	back, _, _ := strings.Cut(safeBack(raw, ""), "#")

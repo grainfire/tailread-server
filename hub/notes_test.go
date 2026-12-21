@@ -289,8 +289,8 @@ func TestNotesOnUpgradedLibrary(t *testing.T) {
 	}
 	var version int
 	s.db.QueryRow("PRAGMA user_version").Scan(&version)
-	if version != 3 {
-		t.Fatal("notes need no schema change", version)
+	if version != 4 {
+		t.Fatal("unexpected library version", version)
 	}
 }
 

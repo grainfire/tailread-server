@@ -35,6 +35,7 @@ type Store struct {
 	figCache  *figureCache
 
 	notices noticeList
+	places  placeCache
 }
 
 type storeStmts struct {
@@ -101,6 +102,9 @@ func Open(dir string) (*Store, error) {
 	err = s.initLibrary()
 	if err == nil {
 		err = s.migrateLabels()
+	}
+	if err == nil {
+		err = s.migrateHighlights()
 	}
 	if err != nil {
 		db.Close()

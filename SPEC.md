@@ -67,6 +67,17 @@
 - Clients must treat notes as untrusted text. The web library escapes them and never renders them as HTML or Markdown.
 - Notes use the `note` column every library version has, so they need no schema upgrade. Older notes longer than 2000 characters are kept until edited.
 
+### Highlights
+
+- Library version 4 (SQLite `user_version` 4) adds a `highlights` table and its search index in one transaction. Version 3 programs open the library and ignore them. Highlights change neither the item nor the manifest.
+- A highlight has `id` (UUID), `item_id`, `text` (1 to 10,000 characters), `prefix` and `suffix` (up to 256 characters around it), `position`, an optional `note` (the same rules as an item's note), `created_at` and `updated_at`. Only articles can have highlights.
+- `position` counts the UTF-16 units before the passage in the article's rendered text, without whitespace and control characters. It is a hint. The hub finds the passage by `text`, takes the place whose surroundings match best, and returns it as `start`, counted the same way. Most of the surroundings must match, and equally good places are told apart only by the exact `position`. Otherwise `start` is missing, and clients must not mark any passage.
+- `GET /v1/items/{id}/highlights` returns `{"highlights":[...]}`, oldest first.
+- `POST /v1/items/{id}/highlights` takes `id`, `text`, `prefix`, `suffix`, `position` and `note`, and returns the highlight. Only `text` is required. Send the same `id` on every retry: the first save wins and is returned. An `id` that was deleted or belongs to other text returns 409. A deleted article returns 404.
+- `PATCH /v1/highlights/{id}` takes exactly `{"note":"..."}`, where an empty note or `null` clears it. `DELETE /v1/highlights/{id}` can be repeated. `POST /v1/highlights/{id}/restore` undoes it.
+- `GET /v1/highlights` takes `q`, `notes=true`, `item`, `limit` (1 to 200, default 50) and `after`. It returns `{"highlights":[...],"total":n,"next":"..."}`, grouped by article, with the newest first. Each has the article's `title`, `source_url` and `item_deleted`. Send `next` as `after` for the following page.
+- Deleting an article keeps its highlights. Deleting a highlight hides it and does not erase the stored text, as for articles.
+
 ### Search and reading for agents
 
 - `GET /v1/search` takes `q` (optional full-text query with the library's prefix matching), `status` (`inbox`, `archived` or `all`, the default), `tag` (repeat or separate with commas; items must have every tag), `favorite=true`, `since` and `until` (`YYYY-MM-DD` in UTC or RFC 3339; `until` includes that day) and `limit` (1 to 100, default 20). It returns `{"items":[...],"total":n}`. Each item has the usual fields, `progress` (reading position, 0 to 10000) and, for body matches, a plain-text `excerpt`. `total` counts every match before `limit`.
@@ -78,7 +89,7 @@
 
 - `/library` and `/read/{id}` are pages for people, not an API. When a request there fails and its `Accept` header includes `text/html`, the hub answers with a page and a way back, using the same status code as the JSON error. `/v1` routes always answer with JSON errors, except that opening a missing PDF as a browser document shows the page. The identity check always answers with JSON.
 - The reader lists the sections of an article that has at least 3 headings and 3,000 bytes of text (about 500 English words). It leaves out a first heading that repeats the title, headings without words, and headings inside quotes, tables or code. Heading IDs are `section-1`, `section-2` and so on, in article order, and never contain article text.
-- `back` in a form or a reader address is accepted only for `/library` and `/read/{id}`, and is rebuilt from its parts.
+- `back` in a form or a reader address is accepted only for `/library`, `/highlights` and `/read/{id}`, and is rebuilt from its parts.
 - `notice` in an address is a random key for a confirmation kept in memory. Undo reverses only the items that action changed, and works once.
 
 ## Offline Sync Contract (All Clients)

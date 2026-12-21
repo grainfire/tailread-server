@@ -23,6 +23,8 @@ Select a title to read its saved text or PDF. A **Link only** title opens the or
 
 Select **Add note** under an item, or at the top of the reader, to write a short note about it. Select **Edit note** to change it or **Remove note** to clear it. Notes are plain text up to 2000 characters and are included in search.
 
+In an article, select text to highlight it or add a note to the passage. The buttons appear beside the selection, or at the bottom of a touch screen. A passage can cross paragraphs, lists, tables, and code, up to 10,000 characters. Highlights may overlap, and selecting a shared part opens the shorter one. **Cancel** on a new note saves nothing. If the hub cannot be reached, the note stays in the editor and in that browser until it is saved or cancelled. Highlights are stored on the hub and appear on all your devices. They stay on the **Highlights** page after you archive or delete the article, until you delete them there. If a passage can no longer be found in the article, its highlight stays on that page and says so.
+
 Select the star on an item to mark it as a favorite. Select **Favorites** or a tag under the tabs to filter the list, and select it again to remove the filter. Selecting several tags shows items that have all of them. Check the boxes beside items to show a bar for tagging, favoriting, or archiving them together. Separate several tags with commas. Deleting is only available from the CLI and the API.
 
 While searching, the banner gives way to the match count for the active tab. Highlighted excerpts focus on the matching passage.
@@ -139,7 +141,7 @@ The setting is saved in `~/.config/tailread/client.json` on Linux and `~/Library
 
 Early clients had a built-in hub address. Current clients need `TAILREAD_URL` or a saved hub.
 
-1. Upgrade the hub first with `install-hub.py --install`. Setup cannot recognize a hub that predates `tailread setup`. On its first start, a hub with tags and favorites upgrades the library in place in one transaction. Existing items keep all their data. An older hub can still open the upgraded library, but it ignores tags and favorites. Notes need no upgrade, but `tailread note` and editing notes in the library need a hub that supports `PATCH /v1/items/{id}`. The `search`, `list`, `read`, `tags`, `tag`, `favorite`, `archive`, and `delete` commands need the upgraded hub.
+1. Upgrade the hub first with `install-hub.py --install`. Setup cannot recognize a hub that predates `tailread setup`. On its first start, a hub with tags and favorites upgrades the library in place in one transaction. Existing items keep all their data. An older hub can still open the upgraded library, but it ignores tags and favorites. The first start of a hub with highlights upgrades the library in the same way. Version 0.6.5 can still open it, and leaves the highlights alone. Notes need no upgrade, but `tailread note` and editing notes in the library need a hub that supports `PATCH /v1/items/{id}`. The `search`, `list`, `read`, `tags`, `tag`, `favorite`, `archive`, and `delete` commands need the upgraded hub.
 2. On each client, move the old files aside, because the installer does not overwrite files that differ.
 
    ```sh

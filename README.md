@@ -37,6 +37,7 @@ Tailread is one small Go program that builds on the Tailscale network you alread
 - **Clean articles.** Tailread extracts the text of a web page and keeps links, tables, code, and figures where it can.
 - **Full-text search.** Search your inbox or archive, including text inside PDFs. The web library shows title matches first.
 - **Notes.** Attach a short note when you save, such as why it matters. Notes show on each card and at the top of the reader, you can edit them in the library, and search finds them.
+- **Highlights.** Select text in an article to highlight it, with a note if you like. The Highlights page collects them all, with its own search, and keeps them even when you delete the article.
 - **Tags and favorites.** Tag and star items, filter by them, and select several items to tag, favorite, or archive at once.
 - **Comfortable reading.** Use dark mode, adjustable text, and zoomable figures. Your place in an article syncs between devices.
 - **Contents for long articles.** Point at the marks beside the text, or use the contents button on a phone, to jump to a section.
@@ -134,6 +135,8 @@ Notes appear in `list`, `search`, and `read` output, and in `-json` as `note`. S
 
 In the web library, a note appears on its card and in full at the top of the reader. Select **Add note** or **Edit note** on a card or in the reader to change it. Select the star to mark a favorite, and select a tag or **Favorites** to filter. **All tags** lists every tag. Check the box beside several items to tag, favorite, or archive them together. Archiving and restoring show a message with **Undo**.
 
+In an article, select text and choose **Highlight** or **Add note**. Select a highlight to read, edit, copy, or delete it. The **Highlights** tab lists them by article, newest first. Search it, show only highlights **With notes**, or select **Open in article** to go back to the passage. PDFs open in the browser's own viewer and cannot be highlighted.
+
 Pages that block access or need a subscription may be saved as a link only. The [hub guide](docs/hub.md) lists size limits and other details.
 
 ### Chrome extension
@@ -191,11 +194,12 @@ python3 scripts/test_install_hub.py
 node scripts/library_e2e.mjs
 node scripts/position_e2e.mjs
 node scripts/look_e2e.mjs
+node scripts/highlights_e2e.mjs
 node scripts/extension_e2e.mjs
 scripts/package.sh
 ```
 
-The four Node scripts need Node 22 or newer and Chrome. They use a throwaway Chrome profile and made-up pages. The last command builds the release archives and checksums in `dist/`.
+The five Node scripts need Node 22 or newer and Chrome. They use a throwaway Chrome profile and made-up pages. The last command builds the release archives and checksums in `dist/`.
 
 - [Hub guide](docs/hub.md): local development, installation, upgrades, and removal
 - [Spec](SPEC.md): HTTP API, data model, and sync rules

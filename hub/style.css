@@ -27,6 +27,7 @@
   --note-edge: #d9a521;
   --mark: #ffeb9e;
   --mark-ink: #31280d;
+  --highlight: #ffe89a;
   --bad: #a3211a;
   --banner: #e5eefc;
   --banner-ink: #172643;
@@ -66,6 +67,7 @@
   --note-edge: #c99a2e;
   --mark: #584826;
   --mark-ink: #ffe29c;
+  --highlight: #4b3b12;
   --bad: #ff9d94;
   --banner: #283957;
   --banner-ink: #edf4ff;
@@ -105,6 +107,7 @@
     --note-edge: #c99a2e;
     --mark: #584826;
     --mark-ink: #ffe29c;
+    --highlight: #4b3b12;
   --bad: #ff9d94;
     --banner: #283957;
     --banner-ink: #edf4ff;
@@ -1185,7 +1188,8 @@ article .jump {
   -webkit-line-clamp: 3;
 }
 /* The editor already holds the text. */
-:is(article, .reader):has(.annotate[open]) .note {
+:is(article, .reader):has(.annotate[open]) .note,
+.quote:has(.annotate[open]) .remark {
   display: none;
 }
 .reader .note {
@@ -1828,5 +1832,263 @@ html:has(.notice):has(.pick:checked) {
 @keyframes appear {
   from {
     opacity: 0;
+  }
+}
+/* Highlights in an article. Links, code and the chosen text color keep their own color. */
+.hl {
+  background: var(--highlight);
+  color: inherit;
+  border-radius: 0;
+  cursor: pointer;
+}
+.hl.fresh {
+  outline: 1px dashed var(--note-edge);
+}
+.hl.on {
+  box-shadow: 0 2px 0 var(--note-edge);
+}
+.prose .hl-open {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin: 0 0 0 3px;
+  padding: 0;
+  vertical-align: middle;
+  color: var(--star);
+  background: none;
+  border: 0;
+  border-radius: 6px;
+}
+.prose .hl-open.bare {
+  color: var(--muted);
+}
+.hl-open svg {
+  width: 17px;
+  height: 17px;
+  stroke-width: 2;
+}
+.prose .hl-open:hover {
+  background: var(--hover);
+}
+/* Only the keyboard and screen readers need this one. The passage shows its focus. */
+.prose .hl-open.quiet:not(:focus-visible) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.hl-bar,
+.hl-card {
+  position: absolute;
+  background: var(--raised);
+  border: 1px solid var(--control);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  font: 15px/1.5 system-ui, sans-serif;
+}
+.hl-bar {
+  display: flex;
+  flex-wrap: wrap;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.hl-bar button {
+  flex: 1 0 auto;
+  justify-content: center;
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+.hl-bar button + button {
+  border-left: 1px solid var(--line);
+}
+.hl-bar button:hover {
+  background: var(--hover);
+}
+.hl-bar button:focus-visible {
+  outline-offset: -3px;
+  border-radius: 14px;
+}
+.hl-bar p {
+  /* A long message wraps instead of widening the bar. */
+  flex: 1 1 100%;
+  width: 0;
+  margin: 0;
+  padding: 8px 16px;
+  border-top: 1px solid var(--line);
+}
+.hl-bar p:empty,
+.trouble:empty {
+  display: none;
+}
+.hl-bar.touch {
+  position: fixed;
+  z-index: 3;
+  left: 12px;
+  right: 12px;
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  width: auto;
+  max-width: none;
+}
+.hl-bar.touch button {
+  height: 52px;
+}
+.hl-card {
+  width: min(440px, 100% - 32px);
+  padding: 12px 16px;
+  background: var(--note);
+  border-left: 3px solid var(--note-edge);
+  border-radius: 0 12px 12px 0;
+}
+/* It receives focus from a script. Its controls show the focus. */
+.hl-card:focus-visible {
+  outline: 0;
+}
+.hl-card .words {
+  margin: 0;
+  max-height: 40vh;
+  overflow: auto;
+  white-space: pre-line;
+}
+.hl-card .none {
+  color: var(--muted);
+}
+.hl-card .row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.hl-card > .row button {
+  height: 36px;
+  padding: 0 12px;
+}
+.reader .hl-card .annotate {
+  margin: 0;
+}
+.trouble {
+  margin: 8px 0 0;
+  color: var(--bad);
+  font-size: 15px;
+}
+.notice .dismiss {
+  padding: 0;
+}
+/* The Highlights page. */
+.source {
+  padding: 22px 0 6px;
+  scroll-margin-top: 12px;
+}
+.source h2 {
+  margin: 0 0 4px;
+  font-size: 24px;
+}
+.source + .source {
+  border-top: 1px solid var(--line);
+}
+.gone {
+  color: var(--ink);
+  font-weight: 600;
+}
+.highlights ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.quote {
+  margin: 16px 0;
+  padding: 2px 0 2px 16px;
+  border-left: 3px solid var(--note-edge);
+  scroll-margin-top: 12px;
+}
+.quote q {
+  display: block;
+  quotes: none;
+  max-width: 74ch;
+  font: 17px/1.55 Georgia, serif;
+  white-space: pre-wrap;
+}
+.long summary {
+  cursor: pointer;
+  list-style: none;
+}
+.long summary::-webkit-details-marker,
+.long[open] :is(.preview, .more-note),
+.long:not([open]) .less-note {
+  display: none;
+}
+.remark {
+  margin: 8px 0 0;
+  max-width: 74ch;
+  white-space: pre-line;
+}
+.remark b {
+  font-weight: 600;
+}
+.lost {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+.quote .foot {
+  margin-top: 4px;
+  gap: 0 16px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.quote .open {
+  padding: 8px 0;
+  color: var(--blue);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.quote .foot > button {
+  height: 36px;
+  padding: 0 4px;
+  color: var(--muted);
+  background: none;
+  border-color: transparent;
+}
+.quote .foot > button:hover {
+  color: var(--blue);
+}
+.quote .annotate summary {
+  min-height: 36px;
+}
+.pages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  padding: 24px 0;
+}
+.pages a:not(.button) {
+  color: var(--blue);
+  text-decoration: underline;
+}
+/* These need ui.js. */
+:root:not([data-theme]) .quote :is(.foot > button, .annotate) {
+  display: none;
+}
+@media (max-width: 450px) {
+  nav {
+    gap: 22px;
+  }
+  .quote .foot {
+    gap: 0 8px;
+  }
+}
+@media (pointer: coarse) {
+  .quote .foot > button,
+  .quote .annotate summary,
+  .hl-card > .row button {
+    height: 44px;
   }
 }
