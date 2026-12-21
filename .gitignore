@@ -9,3 +9,4 @@
 *.apk
 *.ipa
 .env
+__pycache__/

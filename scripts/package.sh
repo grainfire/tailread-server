@@ -49,4 +49,6 @@ with zipfile.ZipFile("dist/tailread-chrome-extension.zip", "w", zipfile.ZIP_DEFL
                 archive.writestr(info, f.read())
 PY
 cd dist
-shasum -a 256 tailread-client.tar.gz tailread-server.tar.gz tailread-chrome-extension.zip > SHA256SUMS
+# Many Linux systems have sha256sum only.
+command -v shasum >/dev/null && sum="shasum -a 256" || sum=sha256sum
+$sum tailread-client.tar.gz tailread-server.tar.gz tailread-chrome-extension.zip > SHA256SUMS
