@@ -94,6 +94,15 @@ with tempfile.TemporaryDirectory() as tmp:
         assert json.loads(cli("tags", "-json"))[0] == {"tag": "extra", "count": 1}
         listed = json.loads(cli("list", "-json", "-favorite"))["items"]
         assert listed[0]["tags"] == ["extra", "notes", "smoke"] and listed[0]["favorite"], listed
+        noted = add("-m", "For the <Clement> memo", "-", data=b"# Noted\n\nTerms sheet.")
+        assert noted["note"] == "For the <Clement> memo", noted
+        assert [i["id"] for i in json.loads(cli("search", "-json", "clement"))["items"]] == [noted["id"]]
+        assert b"&lt;Clement&gt;" in request("/library")[0] and b"<Clement>" not in request("/library")[0]
+        assert b"note: Board prep" in cli("note", noted["id"], "Board prep")
+        patched = json.loads(request(items + "/" + noted["id"], "PATCH", b'{"note":null}',
+                                     headers={"Content-Type": "application/json"})[0])
+        assert "note" not in patched, patched
+        request(items + "/" + noted["id"], "PATCH", b'{"note":3}', 400, {"Content-Type": "application/json"})
         cli("delete", tagged["id"])
         manifest, tag = request(items)
         request(items, headers={"If-None-Match": tag}, expected=304)

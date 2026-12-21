@@ -26,7 +26,8 @@ func add(args []string, stdin io.Reader, stdout io.Writer) error {
 	flags := flag.NewFlagSet("tailread add", flag.ContinueOnError)
 	title := flags.String("title", "", "item title")
 	agent := flags.String("agent", "", "source agent")
-	note := flags.String("note", "", "short reading note")
+	note := flags.String("note", "", "short note to remember the item by (at most 2000 characters)")
+	flags.StringVar(note, "m", "", "same as -note")
 	key := flags.String("key", "", "idempotency key for this save")
 	var tagList multiFlag
 	flags.Var(&tagList, "tag", "tag for the item (repeat, or separate with commas)")
@@ -39,6 +40,9 @@ func add(args []string, stdin io.Reader, stdout io.Writer) error {
 	}
 	if flags.NArg() != 1 {
 		return errors.New("usage: tailread add [flags] <URL|file|->")
+	}
+	if err := checkNote(*note); err != nil {
+		return err
 	}
 
 	base, _, err := resolveHub()

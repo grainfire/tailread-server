@@ -21,6 +21,7 @@ var Commands = map[string]func([]string) error{
 	"list":     func(args []string) error { return find(args, false, os.Stdout) },
 	"read":     func(args []string) error { return read(args, os.Stdout) },
 	"tags":     func(args []string) error { return tags(args, os.Stdout) },
+	"note":     func(args []string) error { return setNote(args, os.Stdin, os.Stdout) },
 	"tag":      func(args []string) error { return change("tag", args, os.Stdin, os.Stdout) },
 	"favorite": func(args []string) error { return change("favorite", args, os.Stdin, os.Stdout) },
 	"archive":  func(args []string) error { return change("archive", args, os.Stdin, os.Stdout) },
@@ -31,11 +32,12 @@ const Usage = `usage: tailread <command> [flags] [arguments]
 
   setup [-yes|-show] [URL]          find and save your hub
   status                            check that the hub is reachable
-  add [flags] URL|FILE|-            save a URL, Markdown, text or PDF (-tag adds tags)
+  add [flags] URL|FILE|-            save a URL, Markdown, text or PDF (-tag adds tags, -note or -m a note)
   search [flags] QUERY              full-text search, newest first
   list [flags]                      recent items
   read [flags] ID                   an item's text as Markdown, in bounded chunks
   tags                              tags in use, with counts
+  note [-clear] ID [TEXT|-]         set, replace or clear an item's note
   tag [-remove|-set] TAGS ID...     add, remove or replace comma-separated tags
   favorite [-remove] ID...          mark or unmark favorites
   archive [-restore] ID...          archive items or restore them to the inbox
@@ -360,7 +362,7 @@ func read(args []string, stdout io.Writer) error {
 		fmt.Fprintf(&out, "- Tags: %s\n", strings.Join(i.Tags, ", "))
 	}
 	if i.Note != "" {
-		fmt.Fprintf(&out, "- Note: %s\n", oneLine(i.Note))
+		fmt.Fprintf(&out, "- Note: %s\n", strings.ReplaceAll(strings.TrimSpace(i.Note), "\n", "\n  "))
 	}
 	out.WriteString("\n")
 	switch {
