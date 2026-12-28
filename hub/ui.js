@@ -1,11 +1,19 @@
 const root = document.documentElement;
 const system = matchMedia("(prefers-color-scheme: dark)");
+const themes = ["light", "sepia", "dark"];
 function theme() {
-  root.dataset.theme =
-    localStorage.getItem("theme") || (system.matches ? "dark" : "light");
+  const saved = localStorage.getItem("theme");
+  root.dataset.theme = themes.includes(saved)
+    ? saved
+    : system.matches
+      ? "dark"
+      : "light";
 }
 theme();
-system.addEventListener("change", theme);
+system.addEventListener("change", () => {
+  theme();
+  document.dispatchEvent(new Event("themechange"));
+});
 
 // Text choices for the reader, as in style.css. "small", "normal" and "large" are what older
 // versions saved, so they keep their names. A custom color is saved as #rrggbb.
@@ -34,17 +42,27 @@ early?.catch(() => {}); // setupHighlights reports it
 
 document.addEventListener("DOMContentLoaded", () => {
   const toggle = document.querySelector(".theme");
-  const update = () =>
-    toggle.setAttribute("aria-pressed", root.dataset.theme === "dark");
-  update();
-  toggle.onclick = () => {
-    localStorage.setItem(
-      "theme",
-      root.dataset.theme === "dark" ? "light" : "dark",
-    );
-    theme();
-    update();
+  const nextTheme = () =>
+    themes[(themes.indexOf(root.dataset.theme) + 1) % themes.length];
+  const labelFor = (name) =>
+    name === "sepia" ? "Sepia" : name === "dark" ? "Dark" : "Light";
+  const update = () => {
+    if (!toggle) return;
+    const next = nextTheme();
+    const label = `Switch to ${labelFor(next)} theme`;
+    toggle.setAttribute("aria-label", label);
+    toggle.title = label;
+    toggle.removeAttribute("aria-pressed");
   };
+  update();
+  document.addEventListener("themechange", update);
+  if (toggle) {
+    toggle.onclick = () => {
+      localStorage.setItem("theme", nextTheme());
+      theme();
+      document.dispatchEvent(new Event("themechange"));
+    };
+  }
   const input = document.querySelector("input[type=search]");
   const bulk = document.querySelector("#bulk");
   const refresh = bulk ? setupBulk(bulk) : input && setupHighlightList();
@@ -52,6 +70,7 @@ document.addEventListener("DOMContentLoaded", () => {
   else if (document.querySelector("#viewer")) setupReader();
   else setupCopy();
   protectDrafts();
+  setupNoteEditors();
   setupNotice();
   keepPlace();
 });
@@ -64,11 +83,15 @@ function setupNotice() {
     history.replaceState(history.state, "", url);
   }
   if (!notice) return;
-  // Screen readers announce a status only when it changes after loading.
+  // Announce via a separate screen-reader live region so visible text never flashes blank.
   const line = notice.querySelector("p");
   const text = line.textContent;
-  line.textContent = "";
-  setTimeout(() => (line.textContent = text), 100);
+  line.removeAttribute("role");
+  const live = document.createElement("p");
+  live.className = "sr";
+  live.setAttribute("role", "status");
+  notice.append(live);
+  setTimeout(() => (live.textContent = text), 100);
   notice.querySelector(".dismiss").onclick = (event) => {
     event.preventDefault();
     notice.remove();
@@ -138,11 +161,48 @@ function protectDrafts() {
   });
 }
 
-// Shows the count once a note gets close to the limit.
+// Shared Cancel button & Escape handling for Library and Reader item-level note editors.
+function setupNoteEditors() {
+  const cancelEditor = (details) => {
+    const area = details.querySelector("textarea");
+    if (!area || area.readOnly) return;
+    area.value = area.defaultValue;
+    const trouble = details.querySelector(".trouble");
+    if (trouble) trouble.textContent = "";
+    const count = details.querySelector(".count");
+    if (count) count.textContent = "";
+    details.open = false;
+    details.querySelector("summary")?.focus({ preventScroll: true });
+  };
+  document.addEventListener("click", (event) => {
+    const btn = event.target.closest('.annotate [data-act="cancel"]');
+    if (!btn || btn.closest(".quote")) return;
+    const details = btn.closest("details.annotate");
+    if (details) cancelEditor(details);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    const area = event.target.closest(".annotate textarea");
+    if (!area || area.closest(".quote") || area.closest(".hl-card")) return;
+    const details = area.closest("details.annotate");
+    if (!details) return;
+    if (area.value === area.defaultValue) cancelEditor(details);
+    else {
+      const trouble = details.querySelector(".trouble");
+      if (trouble)
+        trouble.textContent =
+          "This note is not saved. Save it, or select Cancel to discard it.";
+    }
+  });
+}
+
+// Shows the count once a note gets close to the limit, and clears stale Escape notices.
 document.addEventListener("input", ({ target }) => {
   if (!target.matches(".annotate textarea")) return;
+  const trouble = target.form?.querySelector(".trouble");
+  if (trouble && trouble.textContent) trouble.textContent = "";
   let count = target.nextElementSibling;
-  if (!count.matches(".count")) {
+  if (!count || !count.matches(".count")) {
     count = document.createElement("p");
     count.className = "count";
     target.after(count);
@@ -403,7 +463,7 @@ function setupCopy() {
 // works, and the scroll they cause saves the reading position.
 function setupContents() {
   const contents = document.querySelector(".contents");
-  if (!contents) return () => {};
+  if (!contents) return { measure: () => -1, apply: () => {} };
   const summary = contents.querySelector("summary");
   const panel = contents.querySelector(".panel");
   const marks = [...contents.querySelectorAll(".marks i")];
@@ -415,12 +475,14 @@ function setupContents() {
     "(min-width: 1180px) and (hover: hover) and (pointer: fine)",
   );
   let current = -1;
+  let activeMark = -1;
   let chosen = -1; // the last selected entry
   let over = false; // the pointer is on the list in the margin
   let timer;
 
   const reveal = () => {
     const link = links[Math.max(0, current)];
+    if (!link) return;
     panel.scrollTop =
       link.offsetTop - (panel.clientHeight - link.offsetHeight) / 2;
   };
@@ -437,8 +499,8 @@ function setupContents() {
     contents.open = false;
   };
 
-  function update() {
-    // The last heading at or above the place a jump puts it, just below the toolbar.
+  // Layout read phase only (no DOM mutations).
+  function measure(docHeight) {
     let low = 0;
     let high = headings.length;
     while (low < high) {
@@ -448,20 +510,31 @@ function setupContents() {
     }
     let next = low - 1;
     // The last sections may be too short to reach the toolbar.
-    if (scrollY > 0 && scrollY + innerHeight >= root.scrollHeight - 1) {
+    if (scrollY > 0 && scrollY + innerHeight >= docHeight - 1) {
       const top = headings[chosen]?.getBoundingClientRect().top;
       next = top >= 0 && top < innerHeight ? chosen : headings.length - 1;
+    }
+    return next;
+  }
+
+  // DOM write phase only. Keeps the first section mark active at scrollY=0.
+  function apply(next) {
+    const nextMark = marks.length
+      ? Math.floor((Math.max(0, next) * marks.length) / links.length)
+      : -1;
+    if (nextMark !== activeMark) {
+      marks[activeMark]?.classList.remove("on");
+      marks[nextMark]?.classList.add("on");
+      activeMark = nextMark;
     }
     if (next === current) return;
     links[current]?.removeAttribute("aria-current");
     links[next]?.setAttribute("aria-current", "location");
-    const mark = (index) =>
-      marks[Math.floor((index * marks.length) / links.length)];
-    mark(current)?.classList.remove("on");
-    mark(next)?.classList.add("on");
     current = next;
     if (contents.open) reveal();
   }
+
+  apply(-1);
 
   contents.addEventListener("pointerenter", (event) => {
     // A pressed button means that text is being selected.
@@ -504,7 +577,7 @@ function setupContents() {
     over = false;
     contents.open = false;
   });
-  return update;
+  return { measure, apply };
 }
 
 // Returns a function that changes the layout while the text below the toolbar stays there.
@@ -559,11 +632,28 @@ function setupLook(keep) {
   const panel = area.querySelector("#look-panel");
   const status = panel.querySelector("#look-status");
   const picker = panel.querySelector("[type=color]");
+  const reader = document.querySelector(".reader");
   const steps = [...panel.querySelectorAll("[data-step]")];
-  const color = (name) => getComputedStyle(root).getPropertyValue(name).trim();
+  const probe = document.createElement("span");
+  probe.hidden = true;
+  const resolveRGB = (expr) => {
+    if (/^#[0-9a-f]{6}$/i.test(expr))
+      return [1, 3, 5].map((at) => parseInt(expr.slice(at, at + 2), 16));
+    if (!probe.isConnected) document.body.append(probe);
+    probe.style.color = expr;
+    const parts = getComputedStyle(probe).color.match(/\d+/g);
+    return parts ? parts.slice(0, 3).map(Number) : [0, 0, 0];
+  };
+  const toHex = (rgb) =>
+    "#" + rgb.map((n) => n.toString(16).padStart(2, "0")).join("");
+  const color = (name) => {
+    const raw = getComputedStyle(root).getPropertyValue(name).trim();
+    if (!raw) return "";
+    return toHex(resolveRGB(`var(${name})`));
+  };
   const luminance = (hex) => {
-    const [r, g, b] = [1, 3, 5].map((at) => {
-      const part = parseInt(hex.slice(at, at + 2), 16) / 255;
+    const [r, g, b] = resolveRGB(hex).map((c) => {
+      const part = c / 255;
       return part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4;
     });
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -580,11 +670,14 @@ function setupLook(keep) {
   const size = () => sizes.indexOf(root.dataset.size);
 
   function sync(message = "") {
-    const { font, color: chosen } = root.dataset;
+    const { font, color: chosen, theme: activeTheme } = root.dataset;
+    const themeRadio = panel.querySelector(`[name=theme][value=${activeTheme}]`);
+    if (themeRadio) themeRadio.checked = true;
     panel.querySelector(`[name=font][value=${font}]`).checked = true;
     panel.querySelector(`[name=color][value=${chosen}]`).checked = true;
-    panel.querySelector("output").textContent =
-      parseFloat(color("--size")) + " px";
+    const computedPx =
+      Math.round(parseFloat(getComputedStyle(reader).fontSize) * 10) / 10;
+    panel.querySelector("output").textContent = computedPx + " px";
     for (const step of steps)
       step.setAttribute(
         "aria-disabled",
@@ -600,6 +693,12 @@ function setupLook(keep) {
   }
   const set = (name, value) => {
     localStorage.setItem(name, value);
+    if (name === "theme") {
+      theme();
+      document.dispatchEvent(new Event("themechange"));
+      sync();
+      return;
+    }
     keep(look);
     sync();
   };
@@ -641,19 +740,20 @@ function setupLook(keep) {
     keep(look);
     sync("Defaults restored.");
   };
-  system.addEventListener("change", () => sync());
+  document.addEventListener("themechange", () => sync());
   addEventListener("resize", () => sync());
 }
 
 function setupReader() {
   setupFigures();
-  const follow = setupContents();
+  const contents = setupContents();
   const reader = document.querySelector(".reader");
   const bar = document.querySelector("progress");
   const key = "pending:" + location.pathname;
   let saved = Number(reader.dataset.position);
   let timer;
   let sending = 0;
+  let raf = 0;
   // The latest place on this device: its value, when it was saved, and the hub positions it
   // replaces. That list is empty once the hub has the value. Plain numbers from old versions
   // do not say whether the hub had them, so they are ignored.
@@ -701,9 +801,21 @@ function setupReader() {
       JSON.stringify({ value: next, at: Date.now(), replaces: [] }),
     );
   }
+  // Batch layout reads before DOM writes so scroll never triggers forced synchronous layout.
   const update = () => {
-    bar.value = distance() ? ratio() * 100 : 100;
-    follow();
+    const docHeight = document.documentElement.scrollHeight;
+    const dist = Math.max(0, docHeight - innerHeight);
+    const pct = dist ? Math.min(1, Math.max(0, scrollY / dist)) * 100 : 100;
+    const nextSection = contents.measure(docHeight);
+    bar.value = pct;
+    contents.apply(nextSection);
+  };
+  const scheduleUpdate = () => {
+    if (raf) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      update();
+    });
   };
   let moved = update;
   setupLook(keepPassage(reader, () => moved()));
@@ -742,7 +854,7 @@ function setupReader() {
       }
     };
     moved = () => {
-      update();
+      scheduleUpdate();
       if (visiting) return;
       dirty = true;
       clearTimeout(timer);
@@ -754,7 +866,7 @@ function setupReader() {
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) flush();
     });
-    addEventListener("resize", update);
+    addEventListener("resize", scheduleUpdate);
   });
 }
 
@@ -1060,6 +1172,7 @@ function setupHighlights(reader) {
       return false;
     }
     lit(h, false);
+    marks(h).forEach((mark) => mark.classList.remove("target"));
     card.for = undefined;
     card.hidden = true;
     card.replaceChildren();
@@ -1375,9 +1488,55 @@ function setupHighlights(reader) {
   });
   reader.append(bar, card, status);
 
+  // Dismissible inline banner above .prose for persistent non-undo reader warnings.
+  function banner(text, linkHref, linkLabel) {
+    reader.querySelector(".reader-banner")?.remove();
+    const line = element("p", { textContent: text });
+    const dismiss = element(
+      "button",
+      { type: "button", className: "dismiss" },
+      icon("x"),
+    );
+    dismiss.setAttribute("aria-label", "Dismiss message");
+    const box = element("div", { className: "reader-banner" }, line);
+    box.setAttribute("role", "status");
+    if (linkHref && linkLabel) {
+      box.append(element("a", { href: linkHref, textContent: linkLabel }));
+    }
+    dismiss.onclick = () => box.remove();
+    box.append(dismiss);
+    prose.before(box);
+    return box;
+  }
+
+  const clearTarget = () =>
+    prose
+      .querySelectorAll("mark.hl.target")
+      .forEach((mark) => mark.classList.remove("target"));
+
   const show = (h) => {
-    marks(h)[0].scrollIntoView({ block: "center" });
-    opener(h)?.focus({ preventScroll: true });
+    clearTarget();
+    const ms = marks(h);
+    if (!ms.length) return;
+    ms.forEach((mark) => mark.classList.add("target"));
+    lit(h, true);
+    ms[0].scrollIntoView({ block: "center" });
+    if (h.note) {
+      view(h);
+      card.focus({ preventScroll: true });
+    } else {
+      const btn = opener(h);
+      if (btn) {
+        btn.focus({ preventScroll: true });
+        btn.addEventListener(
+          "blur",
+          () => {
+            if (card.for !== h) clearTarget();
+          },
+          { once: true },
+        );
+      }
+    }
   };
   async function load() {
     const at = changes;
@@ -1393,8 +1552,13 @@ function setupHighlights(reader) {
     const lost = list.filter((h) => !h.placed).length;
     if (target) {
       const h = list.find((other) => other.id === target);
-      if (!h) tell("This highlight was deleted.");
-      else if (!h.placed) tell("This passage can no longer be found in the article. The highlight is still on the Highlights page.");
+      if (!h) banner("This highlight was deleted.", "/highlights", "View in Highlights");
+      else if (!h.placed)
+        banner(
+          "This passage can no longer be found in this article.",
+          "/highlights",
+          "View in Highlights",
+        );
       else {
         show(h);
         // Pictures above it may still be loading.
@@ -1415,7 +1579,11 @@ function setupHighlights(reader) {
         }
       });
     } else if (lost && !document.querySelector(".notice"))
-      tell(`${lost === 1 ? "1 highlight" : lost + " highlights"} can no longer be found in this article. Highlights still has ${lost === 1 ? "it" : "them"}.`);
+      banner(
+        `${lost === 1 ? "1 highlight" : lost + " highlights"} can no longer be found in this article.`,
+        "/highlights",
+        "View in Highlights",
+      );
   }
   const start = () =>
     begin().catch(() => tell("Highlights could not be loaded.", "Try again", begin));
