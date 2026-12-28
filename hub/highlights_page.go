@@ -86,7 +86,7 @@ func renderHighlights(buf *bytes.Buffer, v highlightsView) {
 	} else {
 		buf.WriteString(`<section class="banner"><h1>Highlights</h1></section>`)
 	}
-	buf.WriteString("<nav>")
+	buf.WriteString(`<nav aria-label="Library">`)
 	for _, status := range []string{"inbox", "archived"} {
 		buf.WriteString(`<a href="`)
 		writeEscapedHTML(buf, libraryView{Query: v.Text}.link(status, nil, false))
@@ -104,9 +104,9 @@ func renderHighlights(buf *bytes.Buffer, v highlightsView) {
 		buf.WriteString(`<div class="filters"><div class="chips"><a class="chip" href="`)
 		writeEscapedHTML(buf, highlightsLink(v.Text, !v.Notes, ""))
 		if v.Notes {
-			buf.WriteString(`" aria-current="true" aria-label="Remove With notes filter"><svg><use href="#note"/></svg>With notes<svg class="x"><use href="#x"/></svg></a></div></div>`)
+			buf.WriteString(`" aria-current="true" aria-label="Remove With notes filter"><svg aria-hidden="true"><use href="#note"/></svg>With notes<svg class="x" aria-hidden="true"><use href="#x"/></svg></a></div></div>`)
 		} else {
-			buf.WriteString(`"><svg><use href="#note"/></svg>With notes</a></div></div>`)
+			buf.WriteString(`"><svg aria-hidden="true"><use href="#note"/></svg>With notes</a></div></div>`)
 		}
 	}
 	if len(v.Found) == 0 {
@@ -174,7 +174,7 @@ func writeHighlightGroup(buf *bytes.Buffer, group []highlightMatch, terms []stri
 		writeSafeHref(buf, first.SourceURL)
 		buf.WriteString(`" target="_blank" rel="noopener">`)
 		writeEscapedHTML(buf, source)
-		buf.WriteString(` <svg><use href="#out"/></svg></a>`)
+		buf.WriteString(` <svg aria-hidden="true"><use href="#out"/></svg></a>`)
 	} else {
 		buf.WriteString("<strong>")
 		writeEscapedHTML(buf, source)
@@ -228,7 +228,7 @@ func writeHighlight(buf *bytes.Buffer, m *highlightMatch, terms []string, here s
 		writeEscapedHTML(buf, readerLink(m.ItemID, here)+"#highlight-"+m.ID)
 		buf.WriteString(`">Open in article</a>`)
 	}
-	buf.WriteString(`<button type="button" data-act="copy" aria-label="Copy highlighted text">Copy</button><button type="button" data-act="delete" aria-label="Delete highlight">Delete</button>` +
+	buf.WriteString(`<button type="button" data-act="copy" aria-label="Copy highlighted text">Copy</button><button type="button" class="danger-action" data-act="delete" aria-label="Delete highlight">Delete</button>` +
 		`<details class="annotate"><summary><svg aria-hidden="true"><use href="#note"/></svg><span>`)
 	if m.Note == "" {
 		buf.WriteString("Add note")

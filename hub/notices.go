@@ -170,5 +170,5 @@ func writeNotice(buf *bytes.Buffer, n notice, back string) {
 	}
 	buf.WriteString(`<a class="dismiss" href="`)
 	writeEscapedHTML(buf, back)
-	buf.WriteString(`" aria-label="Dismiss message"><svg><use href="#x"/></svg></a></div>`)
+	buf.WriteString(`" aria-label="Dismiss message"><svg aria-hidden="true"><use href="#x"/></svg></a></div>`)
 }

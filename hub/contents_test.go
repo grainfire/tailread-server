@@ -172,3 +172,20 @@ func TestReaderETagChangedWithFormat(t *testing.T) {
 		t.Fatal("old reader pages would be reused")
 	}
 }
+
+func TestHeadingNormalizationAndLazyFigures(t *testing.T) {
+	body, _ := sectionsOf(t, "# Main\n\n## Sub\n\n#### Skipped\n\n> # In quote\n\n![Chart](/figures/0123456789abcdef)\n")
+	if strings.Contains(body, "<h1") {
+		t.Fatalf("rendered article emitted duplicate <h1>: %s", body)
+	}
+	if !strings.Contains(body, `id="section-1"`) || !strings.Contains(body, `>Main</h2>`) || !strings.Contains(body, `>Sub</h3>`) || !strings.Contains(body, `>Skipped</h4>`) {
+		t.Fatalf("unexpected heading normalization: %s", body)
+	}
+	if !strings.Contains(body, `loading="lazy"`) || !strings.Contains(body, `decoding="async"`) {
+		t.Fatalf("figure missing lazy/async attributes: %s", body)
+	}
+	skipped, _ := sectionsOf(t, "## Alpha\n\n#### Beta\n")
+	if !strings.Contains(skipped, `>Alpha</h2>`) || !strings.Contains(skipped, `>Beta</h3>`) {
+		t.Fatalf("skipped heading level was not normalized: %s", skipped)
+	}
+}

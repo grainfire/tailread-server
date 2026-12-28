@@ -316,3 +316,54 @@ func TestReaderFoldsLongNotes(t *testing.T) {
 		}
 	}
 }
+
+func TestAccessibilityProvenanceAndSepiaMarkup(t *testing.T) {
+	s := testStore(t)
+	c := client{t, Handler(s, "")}
+	art, err := s.Put(Item{
+		Kind:        "article",
+		Title:       "Agent memo",
+		SourceURL:   "https://example.org/memo",
+		SourceAgent: "codex",
+		Note:        "Check figures",
+		Tags:        []string{"research"},
+	}, []byte("## Section\n\nBody text."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Put(Item{Kind: "pdf", Title: "Deck", SourceAgent: "claude-code"}, []byte("%PDF-1.4\n%%EOF\n")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Put(Item{Kind: "link", Title: "Paywalled", SourceURL: "https://example.org/paywall"}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	library := string(c.do("GET", "/library", "", "", 200))
+	for _, want := range []string{
+		`<meta name="color-scheme" content="light dark">`,
+		`<nav aria-label="Library">`,
+		`class="badge badge-agent"`,
+		`class="badge badge-pdf"`,
+		`class="badge badge-link"`,
+		`data-act="cancel">Cancel</button>`,
+		`class="danger" name="clear" value="1">Remove note</button>`,
+	} {
+		if !strings.Contains(library, want) {
+			t.Errorf("/library missing %q", want)
+		}
+	}
+
+	reader := string(c.do("GET", "/read/"+art.ID, "", "", 200))
+	for _, want := range []string{
+		`<input type="radio" name="theme" value="sepia">`,
+		`role="region" aria-label="Figure viewport"`,
+		`class="reader-meta"`,
+		`class="badge badge-agent"`,
+		`data-act="cancel">Cancel</button>`,
+		`class="danger" name="clear" value="1">Remove note</button>`,
+	} {
+		if !strings.Contains(reader, want) {
+			t.Errorf("/read missing %q", want)
+		}
+	}
+}

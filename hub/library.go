@@ -9,6 +9,10 @@ import (
 	"encoding/hex"
 	"golang.org/x/net/html"
 	"html/template"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"net/http"
 	"os"
 	"regexp"
@@ -190,6 +194,10 @@ var htmlStart = regexp.MustCompile(`(?i)^\s*<(?:!doctype|html|body|main|article|
 
 // renderText returns the article as HTML and its sections.
 func renderText(data []byte, webArticle bool) (template.HTML, []section, error) {
+	return renderTextWith(data, webArticle, nil)
+}
+
+func renderTextWith(data []byte, webArticle bool, figureSize func(string) (int, int)) (template.HTML, []section, error) {
 	if htmlStart.Match(data) {
 		root, err := html.Parse(bytes.NewReader(data))
 		if err != nil {
@@ -204,11 +212,27 @@ func renderText(data []byte, webArticle bool) (template.HTML, []section, error) 
 
 	var buf bytes.Buffer
 	buf.Grow(len(data)*5/4 + 256)
-	sections, err := parseMarkdown(data, &buf)
+	sections, err := parseMarkdownWith(data, &buf, figureSize)
 	if err != nil {
 		return "", nil, err
 	}
 	return template.HTML(buf.String()), sections, nil
+}
+
+func (s *Store) figureDimensions(hash string) (int, int) {
+	_, data, ok := s.figCache.get(hash)
+	if !ok {
+		var media string
+		if err := s.stmts.figure.QueryRow(hash).Scan(&media, &data); err != nil {
+			return 0, 0
+		}
+		s.figCache.put(hash, media, data)
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+		return 0, 0
+	}
+	return cfg.Width, cfg.Height
 }
 
 // rendering returns the article's HTML from the cache, or renders it. keep caches the result.
@@ -226,7 +250,7 @@ func (s *Store) rendering(i Item, keep bool) (*renderedArticle, error) {
 	if err != nil {
 		return nil, err
 	}
-	rendered, sections, err := renderText(data, webArticle)
+	rendered, sections, err := renderTextWith(data, webArticle, s.figureDimensions)
 	if err != nil {
 		return nil, err
 	}

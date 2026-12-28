@@ -21,6 +21,7 @@ const (
 	htmlHeadPrefix = `<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>`
 	htmlHeadSuffix = ` · Tailread</title>
 <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
@@ -28,20 +29,25 @@ const (
 <link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180">
 <link rel="stylesheet" href="/style.css"><script src="/ui.js"></script></head>
 <body>
-<svg class="defs" xmlns="http://www.w3.org/2000/svg">
+<svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
 <symbol id="archive" viewBox="0 0 24 24"><path d="M4 9v11h16V9M3 4h18v5H3zM10 13h4"/></symbol>
 <symbol id="restore" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></symbol>
 <symbol id="out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
 <symbol id="note" viewBox="0 0 24 24"><path d="M5 4h14v10l-6 6H5zM13 20v-6h6M8.5 9h7M8.5 12.5h3.5"/></symbol>
 <symbol id="star" viewBox="0 0 24 24"><path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></symbol>
 <symbol id="x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+<symbol id="agent" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="m8 9.5 3 2.5-3 2.5M13 14.5h3.5"/></symbol>
 </svg>`
-	htmlTheme = `<button type="button" class="theme" aria-label="Toggle dark mode" title="Toggle dark mode"><svg class="moon" viewBox="0 0 24 24"><path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z"/></svg><svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M18.7 5.3l-1.4 1.4M6.7 17.3l-1.4 1.4"/></svg></button>`
+	htmlTheme = `<button type="button" class="theme" aria-label="Switch theme" title="Switch theme"><svg class="sepia" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h10l4 4V19.5H5zM15 4.5v4h4M8.5 11.5h7M8.5 15h5"/></svg><svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z"/></svg><svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M18.7 5.3l-1.4 1.4M6.7 17.3l-1.4 1.4"/></svg></button>`
 	htmlLogo  = `<a class="logo" href="/library"><svg viewBox="0 0 36 36" aria-hidden="true"><path fill="currentColor" stroke="none" d="M2 6q9 0 14 5v21Q11 27 2 27zm32 0q-9 0-15 5v21q6-5 15-5z"/><path class="lines" d="M6 12l6 2m-6 4 6 2m12-6 6-2"/></svg>Tailread</a>`
 	// Text appearance in the reader. The values are the ones that ui.js saves and style.css matches.
 	htmlLook = `<div class="look"><button type="button" id="look" aria-label="Text appearance" title="Text appearance" aria-expanded="false" aria-controls="look-panel">Aa</button>
 <div id="look-panel" role="group" aria-label="Text appearance" hidden>
 <div class="sizes" role="group" aria-label="Size"><button type="button" data-step="-1" aria-label="Smaller text">A</button><output></output><button type="button" data-step="1" aria-label="Larger text">A</button></div>
+<fieldset class="themes"><legend>Paper</legend>` +
+		`<label class="light"><input type="radio" name="theme" value="light"><i></i>Light</label>` +
+		`<label class="sepia"><input type="radio" name="theme" value="sepia"><i></i>Sepia</label>` +
+		`<label class="dark"><input type="radio" name="theme" value="dark"><i></i>Dark</label></fieldset>
 <fieldset class="fonts"><legend>Font</legend>` +
 		`<label class="serif"><input type="radio" name="font" value="serif">Serif</label>` +
 		`<label class="sans"><input type="radio" name="font" value="sans">Sans</label>` +
@@ -307,13 +313,13 @@ func writeMoveForm(buf *bytes.Buffer, i Item, back string) {
 		writeBack(buf, back)
 		buf.WriteString(`<button title="Archive" aria-label="Archive `)
 		writeEscapedHTML(buf, i.Title)
-		buf.WriteString(`"><svg><use href="#archive"/></svg><span>Archive</span></button>` + "\n</form>")
+		buf.WriteString(`"><svg aria-hidden="true"><use href="#archive"/></svg><span>Archive</span></button>` + "\n</form>")
 	} else {
 		buf.WriteString(`/restore">` + "\n")
 		writeBack(buf, back)
 		buf.WriteString(`<button title="Restore to inbox" aria-label="Restore `)
 		writeEscapedHTML(buf, i.Title)
-		buf.WriteString(`"><svg><use href="#restore"/></svg><span>Restore</span></button></form>`)
+		buf.WriteString(`"><svg aria-hidden="true"><use href="#restore"/></svg><span>Restore</span></button></form>`)
 	}
 }
 
@@ -366,9 +372,9 @@ func writeNoteEditor(buf *bytes.Buffer, i Item, back string) {
 	writeEscapedHTML(buf, i.Title)
 	buf.WriteString(`">`)
 	writeEscapedHTML(buf, i.Note)
-	buf.WriteString(`</textarea><div class="row"><button>Save note</button>`)
+	buf.WriteString(`</textarea><p class="trouble" role="alert"></p><div class="row"><button>Save note</button><button type="button" data-act="cancel">Cancel</button>`)
 	if i.Note != "" {
-		buf.WriteString(`<button name="clear" value="1">Remove note</button>`)
+		buf.WriteString(`<button class="danger" name="clear" value="1">Remove note</button>`)
 	}
 	buf.WriteString(`</div></form></details>`)
 }
@@ -386,7 +392,7 @@ func writeFavoriteForm(buf *bytes.Buffer, i Item, back string) {
 	buf.WriteString(strconv.FormatBool(i.Favorite))
 	buf.WriteString(`" aria-label="Favorite `)
 	writeEscapedHTML(buf, i.Title)
-	buf.WriteString(`"><svg><use href="#star"/></svg></button></form>`)
+	buf.WriteString(`"><svg aria-hidden="true"><use href="#star"/></svg></button></form>`)
 }
 
 // libraryView is everything the library page shows.
@@ -458,11 +464,11 @@ func writeFilters(buf *bytes.Buffer, v libraryView) {
 		}
 		buf.WriteString(`">`)
 		if name == "Favorites" {
-			buf.WriteString(`<svg><use href="#star"/></svg>`)
+			buf.WriteString(`<svg aria-hidden="true"><use href="#star"/></svg>`)
 		}
 		writeEscapedHTML(buf, name)
 		if active {
-			buf.WriteString(`<svg class="x"><use href="#x"/></svg>`)
+			buf.WriteString(`<svg class="x" aria-hidden="true"><use href="#x"/></svg>`)
 		} else if count > 0 {
 			var num [20]byte
 			buf.WriteString(` <small>`)
@@ -549,7 +555,7 @@ func renderLibraryResults(buf *bytes.Buffer, v libraryView) {
 		buf.WriteString(`<section class="banner"><h1>Reading list</h1></section>`)
 	}
 
-	buf.WriteString(`<nav><a href="`)
+	buf.WriteString(`<nav aria-label="Library"><a href="`)
 	writeEscapedHTML(buf, v.link("inbox", v.Filter.Tags, v.Filter.Favorite))
 	buf.WriteByte('"')
 	if status == "inbox" {
@@ -623,9 +629,20 @@ func renderLibraryResults(buf *bytes.Buffer, v libraryView) {
 		writeEscapedHTML(buf, it.ID)
 		buf.WriteString(`" aria-label="Select `)
 		writeEscapedHTML(buf, title)
-		buf.WriteString("\"></label><a class=\"jump\" href=\"#bulk\">Go to actions</a>\n<div class=\"entry\">\n<div class=\"byline\"><strong>")
-		writeEscapedHTML(buf, source)
-		buf.WriteString("</strong><time>")
+		buf.WriteString("\"></label><a class=\"jump\" href=\"#bulk\">Go to actions</a>\n<div class=\"entry\">\n<div class=\"byline\">")
+		if it.SourceURL != "" || it.SourceAgent == "" {
+			buf.WriteString("<strong>")
+			writeEscapedHTML(buf, source)
+			buf.WriteString("</strong>")
+		}
+		if it.SourceAgent != "" {
+			buf.WriteString(`<span class="badge badge-agent" title="Saved by `)
+			writeEscapedHTML(buf, it.SourceAgent)
+			buf.WriteString(`"><svg aria-hidden="true"><use href="#agent"/></svg>`)
+			writeEscapedHTML(buf, it.SourceAgent)
+			buf.WriteString("</span>")
+		}
+		buf.WriteString("<time>")
 		writeFormattedDate(buf, it.CreatedAt)
 		buf.WriteString("</time>")
 		if it.Progress != 0 {
@@ -635,9 +652,9 @@ func renderLibraryResults(buf *bytes.Buffer, v libraryView) {
 		}
 		switch it.Kind {
 		case "pdf":
-			buf.WriteString("PDF")
+			buf.WriteString(`<span class="badge badge-pdf">PDF</span>`)
 		case "link":
-			buf.WriteString("Link only")
+			buf.WriteString(`<span class="badge badge-link">Link only</span>`)
 		}
 		buf.WriteString("</div>\n<h2><a href=\"")
 		switch it.Kind {
@@ -653,7 +670,7 @@ func renderLibraryResults(buf *bytes.Buffer, v libraryView) {
 		buf.WriteString(`">`)
 		writeEscapedHTML(buf, title)
 		if it.Kind == "link" {
-			buf.WriteString(` <svg><use href="#out"/></svg>`)
+			buf.WriteString(` <svg aria-hidden="true"><use href="#out"/></svg>`)
 		}
 		buf.WriteString("</a></h2>\n")
 		writeNote(buf, it.Note)
@@ -707,7 +724,7 @@ func renderLibraryPage(buf *bytes.Buffer, status, q string, items []result, inbo
 }
 
 func writeSearchField(buf *bytes.Buffer, label, query string) {
-	buf.WriteString(`<label><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input aria-label="` + label + `" type="search" name="q" maxlength="240" value="`)
+	buf.WriteString(`<label><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input aria-label="` + label + `" type="search" name="q" maxlength="240" value="`)
 	writeEscapedHTML(buf, query)
 	buf.WriteString(`" placeholder="Search"></label></form>`)
 }
@@ -759,7 +776,7 @@ func renderReaderPage(buf *bytes.Buffer, i Item, position int, body *renderedArt
 	}
 	back := list + "#item-" + i.ID
 	writeEscapedHTML(buf, back)
-	buf.WriteString(`"><svg viewBox="0 0 24 24"><path d="M21 12H3m8-8-8 8 8 8"/></svg>`)
+	buf.WriteString(`"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12H3m8-8-8 8 8 8"/></svg>`)
 	if u, _ := url.Parse(list); u.Path == "/highlights" {
 		buf.WriteString("Highlights")
 	} else if u.Query().Get("view") == "archived" {
@@ -779,26 +796,35 @@ func renderReaderPage(buf *bytes.Buffer, i Item, position int, body *renderedArt
 		writeSafeHref(buf, i.SourceURL)
 		buf.WriteString(`" target="_blank" rel="noopener">`)
 		writeEscapedHTML(buf, source)
-		buf.WriteString(` <svg><use href="#out"/></svg></a>`)
-	} else {
+		buf.WriteString(` <svg aria-hidden="true"><use href="#out"/></svg></a>`)
+	} else if i.SourceAgent == "" {
 		buf.WriteString("<strong>")
 		writeEscapedHTML(buf, source)
 		buf.WriteString("</strong>")
 	}
+	if i.SourceAgent != "" {
+		buf.WriteString(`<span class="badge badge-agent" title="Saved by `)
+		writeEscapedHTML(buf, i.SourceAgent)
+		buf.WriteString(`"><svg aria-hidden="true"><use href="#agent"/></svg>`)
+		writeEscapedHTML(buf, i.SourceAgent)
+		buf.WriteString("</span>")
+	}
+	buf.WriteString("<span>")
 	buf.Write(strconv.AppendInt(numBuf[:0], int64(body.minutes), 10))
-	buf.WriteString(" min read")
-	writeTagList(buf, libraryView{Status: i.Status}, i.Tags)
-	buf.WriteString("</div>\n<h1>")
+	buf.WriteString(" min read</span></div>\n<h1>")
 	writeEscapedHTML(buf, title)
 	buf.WriteString("</h1>\n")
 	writeReaderNote(buf, i.Note)
+	buf.WriteString(`<div class="reader-meta">`)
+	writeTagList(buf, libraryView{Status: i.Status}, i.Tags)
 	writeNoteEditor(buf, i, here)
+	buf.WriteString("</div>\n")
 	writeContents(buf, i, body.sections)
 	buf.WriteString("\n<div class=\"prose\">")
 	buf.WriteString(body.html)
 	buf.WriteString("</div>\n<footer>")
 	writeMoveForm(buf, i, back)
-	buf.WriteString("</footer>\n" + htmlDock + "</div></main>\n<dialog id=\"viewer\" aria-label=\"Enlarged figure\">\n<div class=\"controls\"><button id=\"zoom\" type=\"button\">Zoom in</button><button id=\"dismiss\" type=\"button\" autofocus>Close</button></div>\n<div class=\"canvas\" tabindex=\"0\"><img alt=\"\"></div>\n<p id=\"caption\"></p>\n</dialog></body></html>")
+	buf.WriteString("</footer>\n" + htmlDock + "</div></main>\n<dialog id=\"viewer\" aria-label=\"Enlarged figure\">\n<div class=\"controls\"><button id=\"zoom\" type=\"button\">Zoom in</button><button id=\"dismiss\" type=\"button\" autofocus>Close</button></div>\n<div class=\"canvas\" tabindex=\"0\" role=\"region\" aria-label=\"Figure viewport\"><img alt=\"\"></div>\n<p id=\"caption\"></p>\n</dialog></body></html>")
 }
 
 // countWords counts whitespace-delimited words in data without allocating.
@@ -832,7 +858,7 @@ func countWords(data []byte) int {
 
 // readerFormat is part of every reader ETag. Raise it when the reader's HTML changes, so that
 // browsers do not keep a page from the previous version.
-const readerFormat = "3"
+const readerFormat = "4"
 
 // readerETag builds a strong ETag for a rendered reader page without touching disk.
 func readerETag(i Item, position int, list string) string {

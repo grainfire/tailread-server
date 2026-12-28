@@ -165,9 +165,74 @@ func writeContents(buf *bytes.Buffer, i Item, sections []section) {
 	buf.WriteString("</div></details>\n")
 }
 
-// parseMarkdown is markdown.Convert with a look at the headings in between.
+// normalizeHeadings ensures rendered article HTML never emits a duplicate <h1>
+// and never skips heading levels (e.g. h2 -> h4 becomes h2 -> h3).
+func normalizeHeadings(doc ast.Node) {
+	var open []int
+	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch n.Kind() {
+		case ast.KindDocument, ast.KindList, ast.KindListItem:
+			return ast.WalkContinue, nil
+		case ast.KindHeading:
+			h := n.(*ast.Heading)
+			for len(open) > 0 && open[len(open)-1] >= h.Level {
+				open = open[:len(open)-1]
+			}
+			depth := len(open)
+			open = append(open, h.Level)
+			h.Level = min(2+depth, 6)
+			return ast.WalkSkipChildren, nil
+		default:
+			_ = ast.Walk(n, func(inner ast.Node, inEnter bool) (ast.WalkStatus, error) {
+				if inEnter && inner.Kind() == ast.KindHeading {
+					if ih := inner.(*ast.Heading); ih.Level < 2 {
+						ih.Level = 2
+					}
+				}
+				return ast.WalkContinue, nil
+			})
+			return ast.WalkSkipChildren, nil
+		}
+	})
+}
+
+// decorateFigures adds lazy-loading, async decoding, and intrinsic dimensions (when known)
+// to cached /figures/* images without changing the article schema.
+func decorateFigures(doc ast.Node, figureSize func(string) (int, int)) {
+	const prefix = "/figures/"
+	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering || n.Kind() != ast.KindImage {
+			return ast.WalkContinue, nil
+		}
+		img := n.(*ast.Image)
+		if !bytes.HasPrefix(img.Destination, []byte(prefix)) {
+			return ast.WalkContinue, nil
+		}
+		img.SetAttributeString("loading", []byte("lazy"))
+		img.SetAttributeString("decoding", []byte("async"))
+		if figureSize != nil {
+			hash := string(img.Destination[len(prefix):])
+			if w, h := figureSize(hash); w > 0 && h > 0 {
+				img.SetAttributeString("width", []byte(strconv.Itoa(w)))
+				img.SetAttributeString("height", []byte(strconv.Itoa(h)))
+			}
+		}
+		return ast.WalkContinue, nil
+	})
+}
+
+// parseMarkdown is markdown.Convert with heading and figure normalization in between.
 func parseMarkdown(data []byte, buf *bytes.Buffer) ([]section, error) {
+	return parseMarkdownWith(data, buf, nil)
+}
+
+func parseMarkdownWith(data []byte, buf *bytes.Buffer, figureSize func(string) (int, int)) ([]section, error) {
 	doc := markdown.Parser().Parse(text.NewReader(data))
 	sections := markSections(doc, data)
+	normalizeHeadings(doc)
+	decorateFigures(doc, figureSize)
 	return sections, markdown.Renderer().Render(buf, data, doc)
 }
