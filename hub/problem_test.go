@@ -84,7 +84,9 @@ func TestErrorPagesOnlyForBrowsers(t *testing.T) {
 	}
 }
 
-// Dark colors appear twice, for ui.js and for browsers without it. They must stay the same.
+// Dark non-color tokens appear twice, for ui.js and for browsers without it, and must stay
+// identical. Light/dark color tokens are unified via light-dark() in :root, and Sepia defines
+// the complete matching token set.
 func TestDarkColorsMatch(t *testing.T) {
 	css, err := os.ReadFile("style.css")
 	if err != nil {
@@ -96,11 +98,16 @@ func TestDarkColorsMatch(t *testing.T) {
 	}
 	chosen, system := blocks[`:root[data-theme="dark"]`], blocks[`:root:not([data-theme])`]
 	if chosen == "" || chosen != system {
-		t.Fatalf("dark colors differ:\n%s\n%s", chosen, system)
+		t.Fatalf("dark overrides differ:\n%s\n%s", chosen, system)
 	}
 	name := regexp.MustCompile(`(--[\w-]+):`)
-	if a, b := name.FindAllString(blocks[":root"], -1), name.FindAllString(chosen, -1); strings.Join(a, "") != strings.Join(b, "") {
-		t.Fatalf("light and dark define different colors:\n%v\n%v", a, b)
+	rootNames := name.FindAllString(blocks[":root"], -1)
+	sepiaNames := name.FindAllString(blocks[`:root[data-theme="sepia"]`], -1)
+	if strings.Join(rootNames, "") != strings.Join(sepiaNames, "") {
+		t.Fatalf("root and sepia define different tokens:\n%v\n%v", rootNames, sepiaNames)
+	}
+	if !strings.Contains(blocks[":root"], "light-dark(") {
+		t.Fatal("expected :root to define light/dark color pairs via light-dark()")
 	}
 }
 

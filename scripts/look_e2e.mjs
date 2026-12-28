@@ -121,14 +121,18 @@ try {
   assert.deepEqual([faces.size, widths.size], [4, 4]);
   passed("fonts apply, differ and persist");
 
-  // Colors, in both themes and on both backgrounds behind text.
+  // Colors, in light, sepia and dark themes and on both backgrounds behind text.
   const channels = (text) => (text.startsWith("#") ? [1, 3, 5].map((at) => parseInt(text.slice(at, at + 2), 16)) : text.match(/\d+/g).slice(0, 3).map(Number));
   const luminance = (color) => channels(color).map((c) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4)).reduce((sum, c, k) => sum + c * [0.2126, 0.7152, 0.0722][k], 0);
   const contrast = (a, b) => (Math.max(luminance(a), luminance(b)) + 0.05) / (Math.min(luminance(a), luminance(b)) + 0.05);
   let lowest = Infinity;
   await run("localStorage.clear()");
-  for (const theme of ["light", "dark"]) {
-    await system(theme);
+  for (const theme of ["light", "sepia", "dark"]) {
+    if (theme === "sepia") await run(`localStorage.setItem("theme", "sepia")`);
+    else {
+      await run(`localStorage.removeItem("theme")`);
+      await system(theme);
+    }
     await open();
     const plain = { link: await style(".prose a", "color"), code: await style(".prose code", "color"), pre: await style(".prose pre", "color"), note: await style(".note", "color"), button: await style("#look", "color") };
     await click("#look");
@@ -153,7 +157,8 @@ try {
     assert.equal(seen.size, 6);
     await click(option("default"));
   }
-  passed("color presets in light and dark", `lowest contrast ${lowest.toFixed(2)}`);
+  await run(`localStorage.removeItem("theme")`);
+  passed("color presets in light, sepia and dark", `lowest contrast ${lowest.toFixed(2)}`);
 
   // A custom color is kept as chosen. The panel says when it is hard to read, in each theme.
   await system("light");
@@ -182,7 +187,7 @@ try {
   await click(option("mono"));
   await click("#look-panel .reset");
   assert.deepEqual([await stored(), await size(), await shown(), await status()], [[null, null, null], "21px", "21 px", "Defaults restored."]);
-  assert.deepEqual(await run(`[...document.querySelectorAll("#look-panel :checked")].map((e) => e.value)`), ["serif", "default"]);
+  assert.deepEqual(await run(`[...document.querySelectorAll("#look-panel :checked")].map((e) => e.value)`), ["dark", "serif", "default"]);
   assert.equal(await run(`document.querySelector("#look-panel [type=color]").checkVisibility()`), false);
   await open();
   assert.deepEqual([await size(), await run("document.documentElement.dataset.theme")], ["21px", "light"]);
@@ -215,12 +220,12 @@ try {
     }
   })()`);
   const section = () => run(`document.querySelector(".contents [aria-current]")?.textContent`);
-  const expected = () => run(`[...document.querySelectorAll(".prose h2")].findLast((h) => h.getBoundingClientRect().top <= 100)?.textContent`);
+  const expected = () => run(`[...document.querySelectorAll(".prose h3")].findLast((h) => h.getBoundingClientRect().top <= 100)?.textContent`);
   for (const [width, height] of [[1000, 900], [390, 844], [1440, 900]]) {
     await run("localStorage.clear()");
     await screen(width, height);
     await open();
-    await run(`(() => { const p = document.querySelectorAll(".prose h2")[11].nextElementSibling; scrollBy(0, p.getBoundingClientRect().top + p.offsetHeight / 2 - 80); })()`);
+    await run(`(() => { const p = document.querySelectorAll(".prose h3")[11].nextElementSibling; scrollBy(0, p.getBoundingClientRect().top + p.offsetHeight / 2 - 80); })()`);
     await frame();
     const word = await first();
     const start = [await top(word), await run("scrollY")];
@@ -278,6 +283,12 @@ try {
   await press(" ", 32);
   assert.deepEqual([await focus(), await size()], ["Larger text", "23px"]);
   await press("Tab", 9);
+  assert.equal(await focus(), "light");
+  await press("ArrowRight", 39);
+  assert.deepEqual([await focus(), await run("document.documentElement.dataset.theme")], ["sepia", "sepia"]);
+  await press("ArrowLeft", 37);
+  assert.deepEqual([await focus(), await run("document.documentElement.dataset.theme")], ["light", "light"]);
+  await press("Tab", 9);
   assert.equal(await focus(), "serif");
   assert.equal(await run(`getComputedStyle(document.activeElement.parentElement).outlineStyle`), "solid");
   await press("ArrowDown", 40);
@@ -307,7 +318,7 @@ try {
   await click("#look");
   const { nodes } = await page.send("Accessibility.getFullAXTree");
   const names = nodes.filter((node) => !node.ignored).map((node) => `${node.role?.value}: ${node.name?.value}`);
-  for (const name of ["button: Text appearance", "group: Text appearance", "group: Size", "button: Smaller text", "button: Larger text", "group: Font", "radio: Serif", "radio: Sans", "radio: Monospace", "radio: Easy to read", "group: Text color", "radio: Default", "radio: Custom", "button: Reset"]) assert.ok(names.includes(name), `${name} is missing`);
+  for (const name of ["button: Text appearance", "group: Text appearance", "group: Size", "button: Smaller text", "button: Larger text", "group: Paper", "radio: Light", "radio: Sepia", "radio: Dark", "group: Font", "radio: Serif", "radio: Sans", "radio: Monospace", "radio: Easy to read", "group: Text color", "radio: Default", "radio: Custom", "button: Reset"]) assert.ok(names.includes(name), `${name} is missing`);
   assert.ok(names.some((name) => /: Custom text color/.test(name)));
   passed("screen reader names");
 
